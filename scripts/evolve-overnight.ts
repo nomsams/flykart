@@ -17,7 +17,7 @@
 // --retain=0.8 (a stage counts as mastered only if the earlier ones are kept at 80 %; 0 = do not check),
 // --kenyon=0.5 (share of each new layer's neurons that are Kenyon-style: sparse, quiet, pattern-detecting)
 // --no-captain (no heuristic captain: the brain alone decides where to go), --guided-share 0.25 (share of training trials run as driver school)
-// --captain=heuristic|map|none (map: the captain that maps, plans and searches the Bayesian way), --kit=base|lean|upgraded (the robot: as built;
+// --captain=heuristic|map|none (map: the captain that maps, plans and searches the Bayesian way), --smart-escape (the escape state machine with the sonar as the bumper, an experiment), --kit=base|lean|upgraded (the robot: as built;
 // lean = camera at 160 x 120, sonar and a front bumper switch only; upgraded = lean + a gyro and an optical-flow sensor). Stages 7 (driver school) and 8 (living in one place) follow stage 6.
 // --no-memory (the raw senses: no remembered flag and no back-out reflex in front of the brain)
 // (the older rule: a couple more climbs, then on regardless).
@@ -69,6 +69,7 @@ const applyChoices = (c: Partial<EngineConfig>): void => {
   if (mode === "map") { c.captain = null; c.mapCaptain = DEFAULT_MAP_CAPTAIN; }
   if (args.get("kit") === "upgraded") c.kit = UPGRADED_KIT;
   if (args.get("kit") === "lean") c.kit = LEAN_KIT;
+  if (args.get("smart-escape") === "true") c.smartEscape = true;
   if (args.get("kit") === "base") c.kit = BASE_KIT;
 };
 applyChoices(config);

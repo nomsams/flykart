@@ -19,6 +19,16 @@ import { DEFAULT_MAP_CAPTAIN } from "../evolve/map-captain";
 import { BASE_KIT, LEAN_KIT, UPGRADED_KIT, type RobotKit } from "../evolve/reality";
 import { DEFAULT_SENSE_MEMORY, SenseMemory, type SenseMemoryOptions } from "../evolve/sense-memory";
 
+/**
+ * Evolve's kart steers like a car: while it reverses, a steering command turns the heading the other way round. The 3D robot is a
+ * skid-steer machine: its yaw is the difference of its wheel speeds, whichever way it travels, so the same steering command turns
+ * it the same way in reverse as forward. A brain bred in the kart (and the front end's own back-out, which counts on it) reverses
+ * toward the wrong side on the robot unless the steering is flipped for the motors while it reverses.
+ */
+export function kartToSkidSteer(action: Action): Action {
+  return (action.reverse ?? 0) > 0.05 ? { ...action, steer: -action.steer } : action;
+}
+
 export type PilotKitName = "base" | "lean" | "upgraded";
 export type PilotCaptain = "map" | "heuristic" | "none";
 export const PILOT_KITS: Record<PilotKitName, { kit: RobotKit; title: string }> = {
@@ -49,16 +59,18 @@ export type PilotInput = {
   /** Motor dead zone, as a share of full drive. */
   deadband: number;
 };
-export type PilotStep = { action: Action; sensors: number[]; flag: DetectedFlag; waypoint: { x: number; z: number } | null; goal: { x: number; z: number } | null; stuck: boolean };
+export type PilotStep = { /** The escape machine's state and why it last fired ("" when the escape is the plain back-out). */ escape: string; action: Action; sensors: number[]; flag: DetectedFlag; waypoint: { x: number; z: number } | null; goal: { x: number; z: number } | null; stuck: boolean };
 
 /** Front-end settings for a robot and a captain (the captain's map cell and detector follow the robot). */
-export function pilotMemory(kitName: PilotKitName, captain: PilotCaptain): SenseMemoryOptions {
+export type PilotEscape = "plain" | "machine";
+export function pilotMemory(kitName: PilotKitName, captain: PilotCaptain, escape: PilotEscape = "plain"): SenseMemoryOptions {
   const kit = PILOT_KITS[kitName].kit;
   return {
     // The escape turn only when the robot measures its speed (see cases.ts, memoryOf).
     ...DEFAULT_SENSE_MEMORY, escape: kit.flow,
     ...(captain === "map" ? { mapCaptain: { ...DEFAULT_MAP_CAPTAIN, detector: kit.flagDetector, ...(kit.mapCell ? { cell: kit.mapCell } : {}) } } : {}),
     ...(captain === "heuristic" ? { captain: DEFAULT_CAPTAIN } : {}),
+    ...(escape === "machine" ? { smartEscape: true } : {}),
   };
 }
 
@@ -72,9 +84,9 @@ export class EvolvePilot {
   private start: { heading: number } | null = null;
   private drift = 0; private random = mulberry32(17);
   private x = 0; private y = 0;
-  constructor(readonly kitName: PilotKitName, readonly captain: PilotCaptain) {
+  constructor(readonly kitName: PilotKitName, readonly captain: PilotCaptain, readonly escape: PilotEscape = "plain") {
     this.kit = PILOT_KITS[kitName].kit;
-    this.memory = new SenseMemory(pilotMemory(kitName, captain));
+    this.memory = new SenseMemory(pilotMemory(kitName, captain, escape));
   }
 
   reset(): void { this.memory.reset(); this.flag = NO_FLAG; this.start = null; this.drift = 0; this.random = mulberry32(17); this.x = 0; this.y = 0; }
@@ -111,6 +123,7 @@ export class EvolvePilot {
       const h0 = this.start?.heading ?? 0, ox = input.odometry.x - this.x * M * Math.cos(h0) + this.y * M * Math.sin(h0), oz = input.odometry.z - this.x * M * Math.sin(h0) - this.y * M * Math.cos(h0);
       return { x: ox + (p.x * Math.cos(h0) - p.y * Math.sin(h0)) * M, z: oz + (p.x * Math.sin(h0) + p.y * Math.cos(h0)) * M };
     };
-    return { action, sensors: this.sensors, flag: this.flag, waypoint: toWorld(captain?.waypoint ?? null), goal: toWorld(captain?.goalPoint ?? null), stuck: this.memory.stuck };
+    const machine = this.memory.escapeMachine, escape = machine ? (machine.state === "back" ? `backing out (${machine.lastReason})` : machine.veer ? "veering " + (machine.veer > 0 ? "right" : "left") : "") : "";
+    return { escape, action, sensors: this.sensors, flag: this.flag, waypoint: toWorld(captain?.waypoint ?? null), goal: toWorld(captain?.goalPoint ?? null), stuck: this.memory.stuck };
   }
 }

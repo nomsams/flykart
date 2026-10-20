@@ -443,9 +443,9 @@ So with time, the full setup finds about four flags in five on a first visit, an
 
 ### The lean robot, and the brains in the 3D habitat
 
-**The lean robot** (`LEAN_KIT`; Evolve's **Robot · Lean ESP32-CAM**, `--kit=lean`; the 3D habitat's **Set up lean robot**) is everything above for the robot that adds no sensor board: the ESP32-CAM's camera at QQVGA (160 x 120 RGB565, one step above the OV2640's smallest frame; the pink-blob detector reads it, the clearance network reads a 48 x 24 copy), the HC-SR04, and one front bumper switch, with the map captain on 16 px cells so its maps fit in the ESP32's own RAM. No gyro and no optical-flow sensor: its speed and position come from its motor commands. Pinout, the camera's field of view and the memory and time budget are in `docs/robot-upgrades.md` (in short: about 220 KB and a few milliseconds a frame, counted from the code; the bumper switch takes GPIO33, the status-LED pad, the only input left once the motors and the sonar are wired).
+**The lean robot** (`LEAN_KIT`; Evolve's **Robot · Lean ESP32-CAM**, `--kit=lean`; the 3D habitat's **Set up lean robot**) is everything above for a robot that adds nothing: the ESP32-CAM's camera at QQVGA (160 x 120 RGB565, one step above the OV2640's smallest frame; the pink-blob detector reads it, the clearance network reads a 48 x 24 copy), and the HC-SR04. **No gyro, no optical-flow sensor and no collision sensor**: its speed and position come from its motor commands, and the sonar is all it has for what is close. The map captain uses 16 px cells so its maps fit in the ESP32's own RAM. Pinout, the camera's field of view, the memory and time budget (about 220 KB and a few milliseconds a frame, counted from the code) and the escape state machine's diagram are in `docs/robot-upgrades.md`.
 
-Measured on FlyKart Evolve's trials (first visits to stages 2-6 with five minutes, 12 trials a stage; living in one place as above, 36 trials; the driver-school brain behind the map captain), and how the collision sensor got there:
+Measured on FlyKart Evolve's trials (first visits to stages 2-6 with five minutes, 12 trials a stage; living in one place as above, 36 trials; the driver-school brain behind the map captain). The lean robot started with a bumper switch; the table shows how that went and what replaced it:
 
 | Lean robot | First visits, stages 2 / 3 / 4 / 5 / 6 | Mean | Living in one place |
 |---|---|---|---|
@@ -453,8 +453,23 @@ Measured on FlyKart Evolve's trials (first visits to stages 2-6 with five minute
 | Collision sensor as "the robot is not moving" for a tick, no escape turn | 92 / 79 / 96 / 63 / 28 % | 71 % | 69 % |
 | Bumper switch read as "touching anything", back out after half a second | 79 / 46 / 75 / 63 / 10 % | 54 % | 39 % |
 | No collision sensor at all | 79 / 88 / 96 / 72 / 40 % | 75 % | |
-| **Front bumper switch: pressed at the nose for half a second while driving, back out** | 79 / 88 / 96 / 81 / 40 % | **77 %** | **75 %** |
+| Front bumper switch: pressed at the nose for half a second while driving, back out | 79 / 88 / 96 / 81 / 40 % | 77 % | 75 % |
+| **Camera and sonar only, the plain back-out (the lean robot now)** | 79 / 88 / 96 / 72 / 40 % | **75 %** | **75 %** |
 | Upgraded robot (+ gyro + optical flow), for comparison | 88 / 96 / 96 / 75 / 51 % | 81 % | 92 % |
+
+**The sonar as the bumper, and a state machine that remembers the last turn.** The next idea was to take the bumper out and let the sonar do its job (the HC-SR04 cannot hear closer than 2 cm, so pushing against a wall sounds like a close echo and then silence), and to back out by an escape state machine that tracks which way the robot was turning: DRIVE, BACK with the nose swinging away from the side it was turning toward (or toward the open side when something is in front), then a VEER (the mission input nudged to that side for a second, so the brain steers out itself); the sonar press, the camera's blocked front and water ahead trigger it (`src/evolve/escape.ts`, tested; Evolve's checkbox, `--smart-escape`, the 3D panel's **Escape** with a live state diagram). Measured on stages 5 and 6, where the lean robot gets stuck (24 trials per stage, except the second row, 12):
+
+| Lean robot, camera and sonar | Stage 5 / 6 | Mean | Ended pinned |
+|---|---|---|---|
+| Plain back-out (default) | 74 / 37 % | **55 %** | 9 |
+| State machine, first version (a forward arc of its own after backing, escalating on repeats) | 29 / 15 % (12 trials) | 22 % | 16 of 24 |
+| State machine with the veer and the escalation | 61 / 19 % | 40 % | 22 |
+| ... without the veer | 74 / 23 % | 49 % | 18 |
+| ... escalation removed, no veer | 69 / 30 % | 49 % | 11 |
+| ... escalation removed, with the veer | 69 / 24 % | 47 % | 10 |
+| Living in one place (36 trials) | plain 75 % | state machine 64 % | |
+
+The state machine does not help: it is level with the plain back-out at best and worse in most variants, so it is off by default. What the runs showed: (1) the arc of its own that the first version drove after backing out went straight back into the obstacle (it took the wheel from the brain and the captain), so the machine now only nudges the mission input; (2) "try the other side on a repeat" sent the robot toward the obstacle when something was in front, and was removed; (3) nearly every trigger was the camera's blocked front, where the side is the open-heading hint, so the memory of the last turn almost never decided anything; (4) a robot caught by its flank, after a turn, with nothing in front, shows nothing to the camera or the sonar (which look ahead), and a robot without a speed measurement cannot tell that it is not moving, so no trigger fires for the very case the memory was made for. For that case the robot needs to sense its own motion (the optical-flow sensor is what fixes it: 63-70 % to 78-86 % in the earlier runs), not a smarter reflex.
 
 Without a speed measurement, every reflex that backs out on a contact is a risk: a graze sends the robot back into the next thing, and on stages 5-6 most of those trials ended pinned. The escape turn is therefore only used on a robot that measures its speed, and the bumper reacts only to a lasting press at the nose. The lean robot ends up four points below the upgraded one on first visits and seventeen below it when living in one place, where its command odometry is what loses (the map and the remembered flag drift). With 8 px map cells instead of 16 it did between 1 point worse and 5 points better (within the noise), so the smaller map costs little.
 
@@ -471,6 +486,7 @@ Things that did not match between Evolve and the 3D habitat, found by driving br
 | Evolve's kart is a 9 cm disc, the 3D robot 26 x 17 cm: a start clear for the kart can overlap a shelf | The nearest clear pose within 60 cm |
 | The default program was the drive check, which ignores the brain | The Evolve source runs the "04 · Fly brain" sketch |
 | The 3D page folds the sonar into the front clearance sector and blends its own visual memory in | Not for Evolve brains: they get the inputs they were bred on |
+| Evolve's kart turns the other way round when it reverses, the 3D robot (skid steer: yaw is the wheel-speed difference) does not: the same reverse-and-steer command turns the kart by -0.48 rad and the robot by +0.88 rad | The pilot flips the steering while reversing (`kartToSkidSteer`), so a brain's own reverse and the reflex swing the way they were bred to |
 | The map captain could mark an obstacle in the robot's own cell and seal itself in | No obstacle within 16 px of the robot, and the cells round it are cleared if it ever has nowhere to go |
 
 **Not fixed: the clearance network.** The 3D habitat's clearance network was trained on 36,000 frames of the Vision lab's own software camera and worlds; on the 3D renders of Evolve's flats it reads parquet and walls as obstacles all round (0.8-1.1 in every sector with the sonar reading 91 cm clear). Evolve never used it (it models the estimates as the true geometry plus noise). So the test panel's **Perception** defaults to **simulated estimates, as Evolve** (the habitat's true clearance plus noise); **camera network** shows the gap. Retraining the network on 3D renders is the next step for the 3D habitat, and on a real robot the same question applies to real camera images.

@@ -43,6 +43,7 @@ for (const st of stages) for (let h = 0; h < perStage; h += 1) {
     const captained = !(cond === "brain" || cond === "explorer");
     const mem = new SenseMemory({
       ...DEFAULT_SENSE_MEMORY, escape,
+      ...(process.env.SMART === "away" ? { smartEscape: true } : process.env.SMART === "toward" ? { smartEscape: { back: 20, swing: 24, hold: 15, toward: true } } : {}),
       ...(captained ? { mapCaptain: { ...DEFAULT_MAP_CAPTAIN, search, detector: kit.flagDetector, keepMap: cond === "map" || cond === "sugar", sugar: cond === "sugar", edge: process.env.EDGE === "1" ? 0.27 : 1, ...(kit.mapCell ? { cell: kit.mapCell } : {}) } } : {}),
     });
     (times[cond] ??= Array.from({ length: trials }, () => []));

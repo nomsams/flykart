@@ -76,6 +76,8 @@ export type EngineConfig = {
   guidedShare: number;
   /** The captain that maps, searches and plans (map-captain.ts) for every stage; null = the heuristic `captain` or none. Stage 8 always has one. */
   mapCaptain: MapCaptainParams | null;
+  /** The escape state machine with the sonar as the bumper (escape.ts) instead of the plain back-out. Measured not to help the lean robot (README), so off. */
+  smartEscape: boolean;
   /** What the robot carries (reality.ts): as built, or upgraded with a sharp flag detector, a gyro and an optical-flow sensor. Stage 8 is always upgraded. */
   kit: RobotKit;
   /** Flaw ranges measured on a real robot (replaces the plausible defaults). */
@@ -86,7 +88,7 @@ export const DEFAULT_CONFIG: EngineConfig = {
   runSeed: 1, population: 20, parents: 5, elites: 2, battery: 6, examSize: 32, examEvery: 4, tournamentSize: 60,
   patience: 5, minGain: 1.5, branchesPerStage: 4, maxGenerationsPerBranch: 150, replayShare: 0.3,
   growBy: 8, maxHidden: 128, mutationRate: 0.1, mutationSize: 0.16, twoPhase: true, lastStage: -1, rayStepDeg: 2, layerPerStage: 8, layerFromStage: 2, protect: 0.25, hardShare: 0.3, pocketShare: 0.15, extraTrials: true, qd: true, polish: true,
-  keepPerStage: 3, maxClimbsPerStage: 40, stageStall: 8, advanceAnyway: false, retainShare: 0.8, kenyonShare: 0.5, senseMemory: true, captain: DEFAULT_CAPTAIN, guidedShare: 0.25, mapCaptain: null, kit: BASE_KIT,
+  keepPerStage: 3, maxClimbsPerStage: 40, stageStall: 8, advanceAnyway: false, retainShare: 0.8, kenyonShare: 0.5, senseMemory: true, captain: DEFAULT_CAPTAIN, guidedShare: 0.25, mapCaptain: null, smartEscape: false, kit: BASE_KIT,
 };
 
 export type BranchType = "seed" | "kick" | "ancestor" | "crossbreed" | "grow" | "scout";
@@ -200,7 +202,7 @@ export class EvolutionEngine {
     this.state = state;
     // A run saved before the stage gate existed has none of its settings: give it the defaults (without them a resumed run
     // would never reach its climb limit and could climb one stage for ever).
-    for (const key of ["keepPerStage", "maxClimbsPerStage", "stageStall", "advanceAnyway", "retainShare", "kenyonShare", "senseMemory", "guidedShare", "kit"] as const) {
+    for (const key of ["keepPerStage", "maxClimbsPerStage", "stageStall", "advanceAnyway", "retainShare", "kenyonShare", "senseMemory", "guidedShare", "kit", "smartEscape"] as const) {
       if (state.config[key] === undefined) (state.config as Record<string, unknown>)[key] = DEFAULT_CONFIG[key];
     }
     // Every trial the engine asks for is stamped with the run's echo-model setting, so exams and tournaments agree with training.
@@ -208,7 +210,7 @@ export class EvolutionEngine {
       get size() { return backend.size; },
       evaluate: (brains, cases) => backend.evaluate(brains, cases.map((c) => ({
         ...c, ...(state.config.rayStepDeg && state.config.rayStepDeg !== 2 ? { rayStepDeg: state.config.rayStepDeg } : {}),
-        ...(state.config.realityRanges ? { realityRanges: state.config.realityRanges } : {}), ...(state.config.senseMemory ? { senseMemory: memoryFor(true, state.config.captain, state.config.mapCaptain) } : {}),
+        ...(state.config.realityRanges ? { realityRanges: state.config.realityRanges } : {}), ...(state.config.senseMemory ? { senseMemory: memoryFor(true, state.config.captain, state.config.mapCaptain, state.config.smartEscape) } : {}),
         ...(state.config.kit && (state.config.kit.flagDetector > 1 || state.config.kit.gyro || state.config.kit.flow) ? { kit: validateKit(state.config.kit) } : {}),
       }))),
       close: () => backend.close?.(),
@@ -550,7 +552,7 @@ export class EvolutionEngine {
     let polishedAt = -1;
     // Polishing learns from successful search trials; driver school and lives have their own measure, so they are not polished.
     if (c.polish && finalists.length && (STAGES[s.stage].kind ?? "search") === "search") {
-      const top = finalists[0], p = polish(top.brain, { stage: s.stage, seed: s.counters.maxima, plan: this.plan(top.brain.hiddenCount), memory: memoryFor(c.senseMemory, c.captain, c.mapCaptain) });
+      const top = finalists[0], p = polish(top.brain, { stage: s.stage, seed: s.counters.maxima, plan: this.plan(top.brain.hiddenCount), memory: memoryFor(c.senseMemory, c.captain, c.mapCaptain, c.smartEscape) });
       if (p) { finalists.push({ ...top, brain: p.brain, id: `${top.id}+polish` }); polishedAt = finalists.length - 1; }
     }
     const confirmCases = examBattery(s.stage, c.examSize * 2, 5000 + s.counters.maxima);

@@ -25,7 +25,9 @@ describe("the Evolve pilot in the 3D habitat", () => {
     expect(pilotMemory("upgraded", "map").escape).toBe(true);
     expect(pilotMemory("base", "none").mapCaptain).toBeUndefined();
     expect(pilotMemory("base", "heuristic").captain).toBeTruthy();
-    expect(PILOT_KITS.lean.kit.bumper).toBe(true);
+    expect(PILOT_KITS.lean.kit.bumper).toBeFalsy(); // camera and sonar only: the sonar is the bumper
+    expect(pilotMemory("lean", "map").smartEscape).toBeUndefined();
+    expect(pilotMemory("lean", "map", "machine").smartEscape).toBe(true);
   });
 
   it("reads the flag from the camera's 160 x 120 frame the way Evolve does, and holds it between frames", () => {
@@ -47,13 +49,27 @@ describe("the Evolve pilot in the 3D habitat", () => {
     expect(new EvolvePilot("base", "none").step(forward(), input({ frame: tiny })).flag.visible).toBe(false);
   });
 
-  it("backs out when the bumper stays pressed for half a second while driving, and not for a graze", () => {
+  it("has no bumper on the lean robot: contact alone changes nothing, and a switch is only used on a robot that has one", () => {
     const p = new EvolvePilot("lean", "none");
     let last = p.step(forward(), input({ bumped: true }));
-    for (let t = 0; t < 5; t++) last = p.step(forward(), input({ bumped: t < 2 }));
+    for (let t = 0; t < 40; t++) last = p.step(forward(), input({ bumped: true }));
     expect(last.action.reverse ?? 0).toBe(0);
-    for (let t = 0; t < 16; t++) last = p.step(forward(), input({ bumped: true }));
+  });
+
+  it("with the escape state machine, takes the sonar as the bumper: a close echo held while driving backs the robot out", () => {
+    const p = new EvolvePilot("lean", "none", "machine");
+    const close = input({ sonar: { closeness: 0.97, echo: true } });
+    let last = p.step(forward(), input());
+    for (let t = 0; t < 40; t++) last = p.step(forward(), input());
+    for (let t = 0; t < 10; t++) last = p.step(forward(), close);
+    expect(last.action.reverse ?? 0).toBe(0); // a graze
+    for (let t = 0; t < 20; t++) last = p.step(forward(), close);
     expect(last.action.reverse ?? 0).toBeGreaterThan(0);
+    expect(last.escape).toMatch(/backing out/);
+    // The plain back-out does not use the sonar this way.
+    const plain = new EvolvePilot("lean", "none");
+    for (let t = 0; t < 70; t++) last = plain.step(forward(), close);
+    expect(last.action.reverse ?? 0).toBe(0);
   });
 
   it("lets the map captain name a waypoint in world metres", () => {

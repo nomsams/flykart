@@ -11,21 +11,61 @@ assumes, so the hardware can be made to match it, or the simulation corrected to
 | A MEMS gyro (MPU-6050, BMI160 or similar, I2C) | The heading change since the start | Random walk of 0.0016 rad per tick (about 3 degrees a minute once the bias is calibrated at rest) | Dead reckoning was off by 24-67 degrees after 30 s without it |
 | An optical-flow floor sensor (PMW3901-type, SPI) | True speed over the floor, so the robot knows when it is not moving | Speed input = true speed x (1 + 6 % noise) | Ends the "sitting still and believing it is moving" failure; with the escape turn, the water reflex and the map captain, 63-70 % -> 78-86 % of flags in 5 minutes |
 
-## The lean robot: camera, sonar and a bumper switch only
+## The lean robot: camera and sonar only
 
 The lean robot (`LEAN_KIT`, the Evolve page's **Robot · Lean ESP32-CAM**, `--kit=lean`, and the 3D habitat's **Set up lean robot**)
-adds no new sensor board to the ESP32-CAM robot. It keeps the camera, the HC-SR04 and one microswitch, and asks only that the
-camera runs at QQVGA, one step above the OV2640's smallest frame:
+adds nothing to the ESP32-CAM robot. It keeps the camera and the HC-SR04, and asks only that the camera runs at QQVGA, one
+step above the OV2640's smallest frame. The sonar is its bumper:
 
 * **Camera: QQVGA, 160 x 120, RGB565** (38,400 bytes a frame). The pink-blob flag detector reads this frame, so the flag is found
   3.3 times as far as in the 48 x 24 frame; the clearance network reads a 48 x 24 copy shrunk from it, as before. RGB565 needs no
   JPEG decoding. A frame of 96 x 96 would be the smallest, but square, and half the width for the flag.
 * **HC-SR04** as before.
-* **A front bumper switch**: a normally open microswitch behind the front bumper, wired between a GPIO and GND and read with
-  the internal pull-up. Pressed for half a second while the robot drives forward, it is pushing against something (seen or not):
-  it backs out. A graze does nothing.
+* **No collision sensor.** The sonar already tells the brain what is close (inputs 17 and 18), and the camera tells the front-end
+  when the way ahead is blocked. A real bumper switch (a normally open microswitch behind the front bumper, GPIO33 and GND, read with
+  the internal pull-up) is an option in the 3D habitat's wiring and in Evolve's `bumper` setting, but the lean robot does not have one.
 * **No gyro, no optical-flow sensor**: the robot's speed and its position come from its own motor commands, as on the robot as
-  built. The escape turn is off for this robot (it needs a speed measurement; without one it pinned the robot far more often).
+  built. The older escape turn (reverse and forward three times) stays off for this robot: it needs a speed measurement.
+* **Back-out reflex (the default).** When the camera's front is blocked and the robot is not moving, it reverses for 24 ticks, steering
+  toward the open side the brain's input 15 points to, and hands the wheel back. Measured best on this robot.
+* **Optional: an escape state machine with the sonar as the bumper, and a memory of the last turn** (`smartEscape`, the Evolve page's
+  checkbox, `--smart-escape`, the 3D panel's **Escape** choice; `src/evolve/escape.ts`). It is here to compare, and it did not
+  help; see below.
+
+### The escape state machine
+
+```mermaid
+stateDiagram-v2
+  [*] --> DRIVE
+  DRIVE --> BACK: camera front blocked and not moving\nor water ahead\nor sonar pressed for 0.5 s while driving
+  BACK --> DRIVE: 24 ticks of reverse done\n(then a veer of 30 ticks)
+  state DRIVE {
+    [*] --> watching
+    watching: the brain drives\nsteering average kept\nsonar press counted
+  }
+  state BACK {
+    [*] --> reversing
+    reversing: reverse 0.7\nnose swings toward the side chosen below
+  }
+```
+
+* **Which side.** Something in front (camera front above 0.6, or a sonar echo closer than half its range): the open-heading hint.
+  Nothing in front but stuck: away from the side the robot had been turning toward (a slow average of its steering while driving
+  forward; "I was turning left, so the left front corner is caught, so swing right"). The `toward` setting swings the other way.
+* **Sonar as the bumper.** The HC-SR04 cannot hear closer than 2 cm, so a robot pushing against a wall hears a very close echo and
+  then nothing. A close echo (under about 15 cm), or silence after one until a farther echo comes, while the robot drives forward,
+  is a press; held for half a second it triggers the back-out. A graze or open-space silence does not.
+* **Veer.** After the back-out, for a second the brain's mission input is a waypoint at the edge of its view on the escape side, so
+  the brain itself steers out round whatever it sees. (A first version drove its own forward arc and went straight back into the
+  obstacle.) `escalate` (the second try goes to the other side, the third is longer) is off: it sent the robot toward the obstacle.
+* **Kart and robot reverse differently.** Evolve's kart turns the other way round when it reverses; the 3D robot (skid steer: yaw is the
+  difference of the wheel speeds) turns the same way. The same reverse-and-steer command (+0.5) turns the kart by -0.48 rad and the
+  3D robot by +0.88 rad. The 3D pilot flips the steering while reversing (`kartToSkidSteer`) so a brain's own reverse and the
+  reflex's swing the way they were bred to.
+* **What it cannot see.** A robot caught by its flank (a corner or a bush beside the body, after a turn) with nothing in front
+  shows nothing to the camera or the sonar, which look ahead, and a robot without a speed measurement cannot tell that it is not
+  moving. No trigger in this machine fires for that case; it only helps once something else has noticed.
+
 * **The map captain on 16 px map cells** (17.6 cm), so its maps fit in the ESP32's own RAM.
 
 ### Pinout (AI-Thinker ESP32-CAM)
@@ -36,12 +76,12 @@ camera runs at QQVGA, one step above the OV2640's smallest frame:
 | L298N IN3 / IN4 (right wheels) | 14 / 15 | ENB jumper fitted. |
 | HC-SR04 TRIG | 2 | Boot strap pin: check the level at power-up. |
 | HC-SR04 ECHO | 4 (through a divider: 10 k to the pin node, 15 k to GND) | 5 V echo to a 3.3 V input; GPIO4 also drives the flash LED. |
-| Front bumper switch | 33 (status-LED solder pad) | The only free input left. Remove the red LED or its resistor, or it lights while the bumper is pressed. The programming UART (GPIO1/3) is the other choice, if nothing is flashed or logged over USB. |
+| (free) | 33 (status-LED solder pad) | The only free input left: the place for an optional bumper switch (remove the red LED or its resistor first), or for a flow or gyro board over a second microcontroller. |
 | Camera | onboard ribbon | XCLK 0, SIOD 26, SIOC 27, D0-D7 5/18/19/21/36/39/34/35, VSYNC 25, HREF 23, PCLK 22, PWDN 32. |
 | PSRAM | 16, 17 | Reserved on this board. |
 
-The 3D habitat draws this as its connection map (**Pinout & wires**), with the bumper switch as its own component, and checks it
-(a bumper on a pin already in use is an error; GPIO33 gives the LED-pad note).
+The 3D habitat draws this as its connection map (**Pinout & wires**). It also has the optional bumper switch as its own
+component, and checks it (a bumper on a pin already in use is an error; GPIO33 gives the LED-pad note).
 
 ### The camera's field of view
 

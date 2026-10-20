@@ -394,6 +394,7 @@ function engineConfig(): Partial<typeof DEFAULT_CONFIG> {
     advanceAnyway: $<HTMLInputElement>("evo-advance").checked,
     senseMemory: $<HTMLInputElement>("evo-memory").checked,
     ...captainChoice(),
+    smartEscape: $<HTMLInputElement>("evo-smart-escape").checked,
     kit: kitChoice(),
   };
 }
@@ -425,6 +426,7 @@ async function ensureEngine(): Promise<EvolutionEngine> {
     const choice = captainChoice();
     app.engine.state.config.captain = choice.captain ? (app.engine.state.config.captain ?? DEFAULT_CAPTAIN) : null;
     app.engine.state.config.mapCaptain = choice.mapCaptain ? (app.engine.state.config.mapCaptain ?? DEFAULT_MAP_CAPTAIN) : null;
+    app.engine.state.config.smartEscape = $<HTMLInputElement>("evo-smart-escape").checked;
     app.engine.state.config.retainShare = Math.max(0, Math.min(1, Number($<HTMLInputElement>("evo-retain").value) / 100));
     app.engine.state.config.kenyonShare = Math.max(0, Math.min(1, Number($<HTMLInputElement>("evo-kenyon").value) / 100));
     // Keep the engine's state but point it at the current pool.
@@ -536,7 +538,7 @@ async function openInRobot(): Promise<void> {
     brain: brainFile(brain, { fitness: 0, generation: 0, label: `handed over from Evolve (${id || "seed"})`, run: $<HTMLInputElement>("evo-name").value || "evolve" }),
     scenario: { ...spec.scenario, goals: Math.min(3, spec.scenario.goals), maxTicks: Math.max(spec.scenario.maxTicks, 9000) },
     // The stage's own robot when it has one and the run chose the robot as built (stage 8); the 3D page has the three robots.
-    kit: kitValue === "base" && stage.kit ? "upgraded" : kitValue, captain: stage.kind === "life" ? "map" : mode,
+    kit: kitValue === "base" && stage.kit ? "upgraded" : kitValue, captain: stage.kind === "life" ? "map" : mode, escape: $<HTMLInputElement>("evo-smart-escape").checked ? "machine" : "plain",
   };
   try { localStorage.setItem("flykart-evolve-handoff", JSON.stringify(handoff)); } catch { setStatus("This browser does not allow local storage, so the trial cannot be handed over."); return; }
   window.open(`${import.meta.env.BASE_URL}robot.html?evolve=1`, "_blank");
@@ -568,7 +570,7 @@ async function runWatch(): Promise<void> {
   const scenario = kind === "school" ? waypointCourse(base, spec.seed) ?? base
     : kind === "life" ? { ...base, goals: [lifeFlags(base, { trials: 1, maxTicks: st.maxTicks, placement: st.life?.placement ?? "favourite" }, spec.seed)[0]], spec: { ...base.spec, maxTicks: st.maxTicks, goals: 1 } } : base;
   const reality = applyKit(sampleReality(mulberry32(spec.seed + 4), spec.severity, spec.speedFeedback), kit);
-  const memory = memoryOf({ senseMemory: memoryFor(config.senseMemory, config.captain, config.mapCaptain) }, st, kit);
+  const memory = memoryOf({ senseMemory: memoryFor(config.senseMemory, config.captain, config.mapCaptain, config.smartEscape) }, st, kit);
   const result = runEpisode(SpikingNetwork.fromJSON(brain), scenario, reality, { seed: spec.seed, trace: true, traceEvery: 2, memory, guided: kind === "school", ...(kind === "search" ? {} : { stallCutoffSeconds: 0 }) });
   $("w-run").removeAttribute("disabled");
   camera.setWorld(scenario.world, scenario.goals);

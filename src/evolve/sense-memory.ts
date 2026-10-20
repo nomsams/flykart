@@ -26,6 +26,7 @@ import type { Action } from "../core";
 import { SECTOR_ANGLES } from "../vision/world/world";
 import { Captain, type CaptainParams } from "./captain";
 import { MapCaptain, type MapCaptainParams } from "./map-captain";
+import { EscapeMachine, type EscapeOptions } from "./escape";
 
 export type SenseMemoryOptions = {
   /** Ticks a vanished flag keeps being reported (30 ticks = 1 s). */
@@ -49,6 +50,11 @@ export type SenseMemoryOptions = {
   deadZoneComp?: boolean;
   /** When backing out has failed (a second back-out within 5 s), turn round on the spot in a multi-point turn: reverse with the wheel one way, forward with it the other, three times. For a robot with time to spare: with a 5-minute clock it helped the brain-driven robots (0 to +11 points) though not the scripted explorer, and on the short training stages it cost 7 points (each turn takes 4 s), so it is off by default. */
   escape?: boolean;
+  /**
+   * The escape state machine (escape.ts): a back-out that remembers which way the robot was turning, with the sonar as the bumper
+   * (a close echo, or none just after one, for half a second while driving forward). Replaces the plain back-out and the escape turn.
+   */
+  smartEscape?: boolean | EscapeOptions;
   /** Treat water seen just ahead (the camera's surface estimate) like a wall: back out instead of driving in. Measured neutral on the training stages (38.3 % against 38.5 %); with a long clock it removes the pond crashes. */
   avoidWater?: boolean;
   /** A captain deciding where to go when no flag is in sight (see captain.ts); absent or null = the brain decides alone. */
@@ -63,10 +69,10 @@ export type SenseMemoryOptions = {
  * but it made these brains worse (they were not trained with it, and dead reckoning drifts in clutter), so it is off by default.
  */
 /** The memory setting a run uses: off, the defaults, or the defaults with a captain. */
-export function memoryFor(on: boolean, captain?: CaptainParams | null, mapCaptain?: MapCaptainParams | null): boolean | SenseMemoryOptions {
+export function memoryFor(on: boolean, captain?: CaptainParams | null, mapCaptain?: MapCaptainParams | null, smartEscape?: boolean): boolean | SenseMemoryOptions {
   if (!on) return false;
-  if (mapCaptain) return { ...DEFAULT_SENSE_MEMORY, mapCaptain };
-  return captain ? { ...DEFAULT_SENSE_MEMORY, captain } : true;
+  const extras: Partial<SenseMemoryOptions> = { ...(mapCaptain ? { mapCaptain } : captain ? { captain } : {}), ...(smartEscape ? { smartEscape: true } : {}) };
+  return Object.keys(extras).length ? { ...DEFAULT_SENSE_MEMORY, ...extras } : true;
 }
 export const DEFAULT_SENSE_MEMORY: SenseMemoryOptions = { persistTicks: 60, inhibition: 0, reflex: true, stuckTicks: 10, deadZoneComp: true, avoidWater: true };
 
@@ -84,12 +90,15 @@ export class SenseMemory {
   private readonly visits = new Map<string, number>();
   private smoothed: number[] | null = null;
   private readonly captain: Captain | null;
+  /** The escape state machine, when the option is on. */
+  readonly escapeMachine: EscapeMachine | null;
   /** The map captain, when there is one (it keeps its map across trials if told to, so the same instance can live several trials). */
   readonly mapCaptain: MapCaptain | null;
   private gyroHeading: number | null = null;
   private externalPose: { x: number; y: number; heading: number } | null = null;
   constructor(readonly options: SenseMemoryOptions = DEFAULT_SENSE_MEMORY) {
     this.mapCaptain = options.mapCaptain ? new MapCaptain(options.mapCaptain) : null;
+    this.escapeMachine = options.smartEscape ? new EscapeMachine(options.smartEscape === true ? undefined : options.smartEscape) : null;
     this.captain = options.captain && !this.mapCaptain ? new Captain(options.captain) : null;
   }
 
@@ -98,7 +107,7 @@ export class SenseMemory {
     this.flagAngle = 0; this.flagSize = 0; this.flagAge = Infinity;
     this.ticks = 0; this.backing = 0; this.backSteer = 1; this.visits.clear(); this.smoothed = null;
     this.blockedRun = 0; this.wedged = false; this.captain?.reset(); this.lastBack = -999; this.repeats = 0; this.turning = 0;
-    this.gyroHeading = null; this.externalPose = null; this.mapCaptain?.reset(); this.pressedNow = false; this.pressedTicks = 0;
+    this.gyroHeading = null; this.externalPose = null; this.mapCaptain?.reset(); this.pressedNow = false; this.pressedTicks = 0; this.escapeMachine?.reset();
   }
 
   /**
@@ -140,7 +149,7 @@ export class SenseMemory {
     if ((o.stuckTicks ?? 0) > 0 && !speedMeasured) {
       const front = Math.max(estimates[3], estimates[4], estimates[5]);
       this.blockedRun = front > 0.92 && speed > 8 ? this.blockedRun + 1 : (this.wedged && front > 0.92 ? this.blockedRun : 0);
-      this.wedged = this.blockedRun >= (o.stuckTicks ?? 0) || this.pressedTicks >= BUMPER_HOLD;
+      this.wedged = this.blockedRun >= (o.stuckTicks ?? 0) || this.pressedTicks >= BUMPER_HOLD || (this.escapeMachine?.pressedFor ?? 0) >= (this.escapeMachine?.options.hold ?? 99);
       if (this.wedged) speed = 0;
     } else { this.wedged = false; this.blockedRun = 0; }
     // Dead reckoning: the heading from the gyro when there is one, otherwise from the robot's own commands with the same
@@ -191,6 +200,10 @@ export class SenseMemory {
       const said = [0, 0];
       if (this.mapCaptain.advise(this.x, this.y, this.heading, outEstimates, mission, this.wedged, said)) { outMission[0] = said[0]; outMission[1] = said[1]; }
     }
+    // The escape machine's veer after a back-out wins over any captain: with no flag in sight, the waypoint the brain reads is at the
+    // edge of its view on the side it decided to escape to, and the brain does the steering and the avoiding.
+    const veer = this.escapeMachine?.veer ?? 0;
+    if (veer !== 0 && mission[1] === 0) { outMission[0] = veer * 0.3; outMission[1] = 0.3; }
   }
 
   /** The action to take: the brain's, unless the back-out reflex has the wheel. `sensors` are the conditioned inputs the brain saw. */
@@ -203,6 +216,14 @@ export class SenseMemory {
 
   private backOut(action: Action, sensors: ArrayLike<number>): Action {
     if (!this.options.reflex) return action;
+    if (this.escapeMachine) {
+      const speed = sensors[11] * 90, front = Math.max(sensors[5], sensors[6], sensors[7]);
+      const water = this.options.avoidWater === true && sensors[14] < -0.85 && (action.throttle > 0.05 || speed > 4);
+      const trigger = water ? "water" : (speed < 4 && front > 0.92) ? "front blocked" : null;
+      const before = this.escapeMachine.state, out = this.escapeMachine.step(action, sensors, trigger);
+      if (before === "drive" && out) { this.captain?.deadEnd(this.x, this.y, this.heading); this.mapCaptain?.deadEnd(this.x, this.y, this.heading); }
+      return out ?? action;
+    }
     if (this.turning > 0) {
       const phase = Math.floor((120 - this.turning) / 20) % 2; this.turning -= 1;
       return phase === 0 ? { steer: this.turnSide, throttle: 0, brake: 0, reverse: 0.8 } : { steer: -this.turnSide, throttle: 0.7, brake: 0, reverse: 0 };

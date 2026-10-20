@@ -55,12 +55,13 @@ export type RobotKit = {
 export const BASE_KIT: RobotKit = { flagDetector: 1, gyro: false, flow: false };
 export const UPGRADED_KIT: RobotKit = { flagDetector: 3.33, gyro: true, flow: true };
 /**
- * The lean ESP32-CAM robot: only the camera, the HC-SR04 and a collision sensor (a front bumper switch), nothing added. The camera runs at
+ * The lean ESP32-CAM robot: only the camera and the HC-SR04, nothing added. The sonar is its bumper: a close echo, or none just
+ * after one, while driving forward is a press (escape.ts). A real bumper switch (`bumper`) stays available as an option. The camera runs at
  * QQVGA, 160 x 120 RGB565, one step above the OV2640's smallest frame: the pink-blob detector reads that frame (3.3 times the
  * flag range of 48 x 24) and the clearance network a 48 x 24 copy shrunk from it. The map captain uses 16 px cells so its maps fit
  * in the ESP32's own RAM. See docs/robot-upgrades.md for the budget.
  */
-export const LEAN_KIT: RobotKit = { flagDetector: 3.33, gyro: false, flow: false, bumper: true, mapCell: 16 };
+export const LEAN_KIT: RobotKit = { flagDetector: 3.33, gyro: false, flow: false, mapCell: 16 };
 /** Fit a robot kit to a drawn reality. */
 export function applyKit(reality: Reality, kit: RobotKit | undefined): Reality {
   if (!kit) return reality;
