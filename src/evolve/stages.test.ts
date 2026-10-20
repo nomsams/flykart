@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { SpikingNetwork } from "../core";
+import { repositoryBrain } from "./test-brain";
 import { InlineBackend } from "./backend";
 import { EvolutionEngine } from "./engine";
 import { parseProgress, toProgress } from "./persist";
 
-const seed = new SpikingNetwork(21, 19).toJSON();
+const seed = repositoryBrain();
 /** Tiny climbs (three generations each) with a tournament after every one, so a stage's whole life takes seconds. */
 const config = {
   population: 6, parents: 3, elites: 1, battery: 2, examSize: 2, examEvery: 1, patience: 2, tournamentSize: 2,

@@ -16,7 +16,7 @@ try {
   assert.match(await view.locator('.wiring-state').textContent(), /PIN CHECKS PASSED/);
   assert.match(await view.locator('.component-overview').textContent(), /ASSUMED HARDWARE/);
   assert.match(await view.locator('.component-overview').textContent(), /Physical charging detection.*no circuit/);
-  assert.equal(await view.locator("g.wire").count(), 17);
+  assert.equal(await view.locator("g.wire").count(), 18); // 17 + the front bumper switch
   assert.match(await view.locator(".wire-detail").textContent(), /GPIO 4 via level shifter/);
   await view.locator('g[data-net="in1"]').focus(); await view.locator('g[data-net="in1"]').press("Enter");
   assert.match(await view.locator(".wire-detail").textContent(), /ESP32 GPIO 12 → L298N IN1/);

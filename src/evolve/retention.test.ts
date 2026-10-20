@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SpikingNetwork } from "../core";
+import { repositoryBrain } from "./test-brain";
 import { mulberry32 } from "../vision/rng";
 import { InlineBackend } from "./backend";
 import { growBrain, KENYON_CLAWS } from "./brain-size";
@@ -10,7 +11,7 @@ import { EvolutionEngine, type Individual } from "./engine";
 import { sampleReality } from "./reality";
 import { buildScenario } from "./scenario";
 
-const seed = new SpikingNetwork(21, 19).toJSON();
+const seed = repositoryBrain();
 const config = {
   population: 6, parents: 3, elites: 1, battery: 2, examSize: 2, examEvery: 1, patience: 2, tournamentSize: 2,
   branchesPerStage: 1, maxGenerationsPerBranch: 3, lastStage: 2, runSeed: 5, keepPerStage: 2, maxClimbsPerStage: 3, stageStall: 99,
@@ -47,12 +48,11 @@ describe("rehearsal of earlier stages", () => {
 describe("keeping earlier stages as a condition of moving on", () => {
   it("does not move on while the brain has forgotten an earlier stage, then does once the check is off", async () => {
     const engine = EvolutionEngine.fresh(seed, { ...config, retainShare: 1 }, new InlineBackend());
-    engine.state.goals = { 0: 2 };
-    await engine.run(() => engine.state.generation > 80);
-    engine.moveOn();
-    expect(engine.state.stage).toBe(1);
-    // Stage 1 once ended at 100 % of flags; stage 2's goal is trivially reached. Keeping 100 % of that is not.
-    engine.state.stageResults[0].reach = 1; engine.state.goals = { 0: 1, 1: 0 };
+    // Begin at stage 2 as if stage 1 had ended at 100 % of flags (playing stage 1 through would only make the test slow).
+    engine.state.stage = 1;
+    engine.state.stageResults = [{ stage: 0, winner: "L0", score: 100, se: 1, reach: 1, mastered: true, ranking: [], generation: 0 }];
+    // Stage 2's goal is trivially reached; keeping 100 % of stage 1 is not.
+    engine.state.goals = { 0: 1, 1: 0 };
     await engine.run(() => engine.state.generation > 200);
     const stalled = engine.state.stalled!;
     expect(stalled).toBeTruthy();

@@ -130,7 +130,7 @@ try {
   assert.match((await page.locator("#evo-stalled-text").textContent()) ?? "", /Stage 2 stopped at \d+% of flags found, against a goal of 200%/);
   assert.equal(await page.locator("#evo-more").isVisible(), true);
   assert.equal(await page.locator("#evo-moveon").isVisible(), true);
-  assert.equal(await page.locator("#evo-stages li").count(), 6);
+  assert.equal(await page.locator("#evo-stages li").count(), 8);
   assert.match((await page.locator("#evo-stages li").nth(0).textContent()) ?? "", /moved on without mastering/);
   assert.match((await page.locator("#evo-stages li").nth(1).textContent()) ?? "", /stopped at \d+%/);
   assert.equal(await page.locator("#evo-maxima tbody tr").count(), 4, "the best two maxima of each of the two stages are kept");
@@ -159,7 +159,19 @@ try {
   await page.waitForFunction(() => /Stage 1 will be climbed again/.test(document.getElementById("evo-status")?.textContent ?? ""));
   assert.equal(await page.locator("#evo-stalled").isHidden(), true, "the stop is cleared by the rerun");
   assert.equal(await page.locator("#evo-stages li").nth(0).getAttribute("data-state"), "current");
-  assert.match((await page.locator("#s-stage").textContent()) ?? "", /^1 of 6/);
+  assert.match((await page.locator("#s-stage").textContent()) ?? "", /^1 of 8/);
+  // Rerun while a run is going: it pauses, rewinds and carries on (it used to refuse with a message that vanished at once).
+  await page.locator("#evo-play").click();
+  await page.waitForFunction(() => document.getElementById("evo-play")?.textContent?.includes("Pause"), null, { timeout: 60000 });
+  page.once("dialog", (dialog) => { assert.match(dialog.message(), /pauses after the current generation/); void dialog.accept(); });
+  await page.locator("#evo-stages button[data-rerun='0']").click();
+  await page.waitForFunction(() => /Stage 1 will be climbed again\. Carrying on\./.test(document.getElementById("evo-status")?.textContent ?? ""), null, { timeout: 120000 });
+  await page.waitForFunction(() => document.getElementById("evo-play")?.textContent?.includes("Pause"), null, { timeout: 60000 });
+  assert.match((await page.locator("#s-stage").textContent()) ?? "", /^1 of 8/);
+  await page.waitForTimeout(3000);
+  assert.match((await page.locator("#evo-status").textContent()) ?? "", /Carrying on/, "the message stays on screen while the run rewrites the status line");
+  await page.locator("#evo-play").click();
+  await page.waitForFunction(() => document.getElementById("evo-play")?.textContent?.includes("Continue"), null, { timeout: 120000 });
   await page.screenshot({ path: `${shots}/6-stages.png`, fullPage: true });
   assert.deepEqual(errors, [], "no page errors");
   assert.deepEqual(missing.filter((u) => !/favicon/.test(u)), [], "no missing files");

@@ -16,6 +16,10 @@
 // Other switches: --keep-per-stage=3 (best maxima kept per stage), --max-climbs=40, --stage-stall=8, --advance-anyway,
 // --retain=0.8 (a stage counts as mastered only if the earlier ones are kept at 80 %; 0 = do not check),
 // --kenyon=0.5 (share of each new layer's neurons that are Kenyon-style: sparse, quiet, pattern-detecting)
+// --no-captain (no heuristic captain: the brain alone decides where to go), --guided-share 0.25 (share of training trials run as driver school)
+// --captain=heuristic|map|none (map: the captain that maps, plans and searches the Bayesian way), --kit=base|lean|upgraded (the robot: as built;
+// lean = camera at 160 x 120, sonar and a front bumper switch only; upgraded = lean + a gyro and an optical-flow sensor). Stages 7 (driver school) and 8 (living in one place) follow stage 6.
+// --no-memory (the raw senses: no remembered flag and no back-out reflex in front of the brain)
 // (the older rule: a couple more climbs, then on regardless).
 //
 // It writes runs/<name>/{state.json, progress.json, best-brain.json, best-brain-48.json, log.txt} and keeps going
@@ -27,7 +31,9 @@ import { Worker } from "node:worker_threads";
 import { spawn } from "node:child_process";
 import { cpus, setPriority, constants as osConstants } from "node:os";
 import { DEFAULT_PROFILE, PROFILES, type ProfileId } from "../src/evolve/profiles";
-import { validateRanges } from "../src/evolve/reality";
+import { BASE_KIT, LEAN_KIT, UPGRADED_KIT, validateRanges } from "../src/evolve/reality";
+import { DEFAULT_CAPTAIN } from "../src/evolve/captain";
+import { DEFAULT_MAP_CAPTAIN } from "../src/evolve/map-captain";
 import type { BrainSnapshot } from "../src/core";
 import { EvolutionEngine, DEFAULT_CONFIG, type EngineConfig, type EngineState } from "../src/evolve/engine";
 import { PoolBackend, type WorkerHandle, type WorkerJob, type WorkerReply } from "../src/evolve/backend";
@@ -50,10 +56,22 @@ if (profile.lowPriority && args.get("normal-priority") !== "true") { try { setPr
 const hours = Number(args.get("hours") ?? 8);
 const from = args.get("from") ?? "public/vision/robot/world-controller.json";
 const config: Partial<EngineConfig> = { ...profile.config };
-const numeric: [string, keyof EngineConfig][] = [["seed", "runSeed"], ["pop", "population"], ["parents", "parents"], ["battery", "battery"], ["exam", "examSize"], ["exam-every", "examEvery"], ["tournament", "tournamentSize"], ["patience", "patience"], ["branches", "branchesPerStage"], ["max-gens", "maxGenerationsPerBranch"], ["keep-per-stage", "keepPerStage"], ["max-climbs", "maxClimbsPerStage"], ["stage-stall", "stageStall"], ["retain", "retainShare"], ["kenyon", "kenyonShare"], ["grow-by", "growBy"], ["max-hidden", "maxHidden"], ["last-stage", "lastStage"], ["ray-step", "rayStepDeg"], ["layer-per-stage", "layerPerStage"], ["layer-from-stage", "layerFromStage"], ["protect", "protect"], ["hard-share", "hardShare"], ["pocket-share", "pocketShare"]];
+const numeric: [string, keyof EngineConfig][] = [["seed", "runSeed"], ["pop", "population"], ["parents", "parents"], ["battery", "battery"], ["exam", "examSize"], ["exam-every", "examEvery"], ["tournament", "tournamentSize"], ["patience", "patience"], ["branches", "branchesPerStage"], ["max-gens", "maxGenerationsPerBranch"], ["keep-per-stage", "keepPerStage"], ["max-climbs", "maxClimbsPerStage"], ["stage-stall", "stageStall"], ["retain", "retainShare"], ["kenyon", "kenyonShare"], ["grow-by", "growBy"], ["max-hidden", "maxHidden"], ["last-stage", "lastStage"], ["ray-step", "rayStepDeg"], ["layer-per-stage", "layerPerStage"], ["layer-from-stage", "layerFromStage"], ["protect", "protect"], ["hard-share", "hardShare"], ["pocket-share", "pocketShare"], ["guided-share", "guidedShare"]];
 for (const [flag, key] of numeric) if (args.has(flag)) (config as Record<string, number>)[key] = Number(args.get(flag));
 if (args.get("two-phase") === "false") config.twoPhase = false;
 if (args.get("advance-anyway") === "true") config.advanceAnyway = true;
+if (args.get("no-memory") === "true") config.senseMemory = false;
+if (args.get("no-captain") === "true") config.captain = null;
+const applyChoices = (c: Partial<EngineConfig>): void => {
+  const mode = args.get("captain");
+  if (mode === "none") { c.captain = null; c.mapCaptain = null; }
+  if (mode === "heuristic") { c.captain = DEFAULT_CAPTAIN; c.mapCaptain = null; }
+  if (mode === "map") { c.captain = null; c.mapCaptain = DEFAULT_MAP_CAPTAIN; }
+  if (args.get("kit") === "upgraded") c.kit = UPGRADED_KIT;
+  if (args.get("kit") === "lean") c.kit = LEAN_KIT;
+  if (args.get("kit") === "base") c.kit = BASE_KIT;
+};
+applyChoices(config);
 // Switches for the long-run helpers (all on by default): --no-polish, --no-qd, --no-extra-trials.
 if (args.get("no-polish") === "true") config.polish = false;
 if (args.get("no-qd") === "true") config.qd = false;
@@ -137,6 +155,10 @@ if (existsSync(statePath)) {
   const state = engine.state;
   for (const [flag, key] of [["keep-per-stage", "keepPerStage"], ["max-climbs", "maxClimbsPerStage"], ["stage-stall", "stageStall"], ["retain", "retainShare"], ["kenyon", "kenyonShare"]] as const) if (args.has(flag)) state.config[key] = Number(args.get(flag));
   if (args.get("advance-anyway") === "true") state.config.advanceAnyway = true;
+  if (args.get("no-memory") === "true") state.config.senseMemory = false;
+  if (args.get("no-captain") === "true") state.config.captain = null;
+  applyChoices(state.config);
+  if (args.has("guided-share")) state.config.guidedShare = Number(args.get("guided-share"));
   for (const part of (args.get("goals") ?? "").split(",").filter(Boolean)) {
     const [stage, percent] = part.split(":").map(Number);
     engine.setGoal(stage - 1, percent / 100);
@@ -157,6 +179,9 @@ engine.on((event) => {
     if (r.gen % 5 === 0 || r.event) log(`gen ${r.gen} · stage ${r.stage + 1} climb ${r.branch + 1} (${r.branchType}) · best ${r.best.toFixed(1)} mean ${r.mean.toFixed(1)} leader ${r.champion.toFixed(1)}${r.exam ? ` · exam ${r.exam.score.toFixed(1)} ± ${r.exam.se.toFixed(1)} flags ${(r.exam.reach * 100).toFixed(0)}%${r.exam.reverse !== undefined ? ` · back ${(r.exam.reverse * 100).toFixed(0)}% walls ${((r.exam.wall ?? 0) * 100).toFixed(0)}% stuck ${(r.exam.pinned ?? 0).toFixed(1)}s` : ""}` : ""}${r.event ? ` · ${r.event}` : ""}`);
   }
 });
+
+// The scripted explorer's share on each stage (npm run evolve:baselines), so the log can hold the winners against it.
+try { engine.setReference((JSON.parse(readFileSync("public/evolve-baselines.json", "utf8")) as { reach: { explorer: number[] } }).reach.explorer); } catch { /* no baselines measured yet */ }
 
 let saved = 0, stopRequested = false;
 process.on("SIGINT", () => { stopRequested = true; log("Interrupt received: finishing this generation, then saving."); });

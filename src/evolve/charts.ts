@@ -20,6 +20,10 @@ function setup(canvas: HTMLCanvasElement): { ctx: Ctx; w: number; h: number } {
 export type ProgressHover = { gen: number } | null;
 
 /** The two-panel progress chart: fitness (and exam score with its error) above, share of flags found below. */
+/** What the scripted explorer finds on each stage (share of flags, index = stage), drawn as a reference line when known. */
+let referenceLine: number[] | null = null;
+export function setReferenceLine(shares: number[] | null): void { referenceLine = shares; }
+
 export function drawProgress(canvas: HTMLCanvasElement, progress: Progress | null, hover: ProgressHover = null): { gens: number[]; xAt: (g: number) => number } {
   const { ctx, w, h } = setup(canvas);
   const left = 58, right = 16, top = 26, bottom = 28, gap = 26, plotW = w - left - right, panelH = (h - top - bottom - gap) / 2, lowTop = top + panelH + gap;
@@ -49,6 +53,8 @@ export function drawProgress(canvas: HTMLCanvasElement, progress: Progress | nul
       ctx.fillStyle = stageColor(r.stage); ctx.fillText(`stage ${r.stage + 1}`, x0 + 4, top + 10);
       const mastery = progress!.stages[r.stage]?.mastery;
       if (mastery !== undefined) { ctx.strokeStyle = stageColor(r.stage); ctx.globalAlpha = 0.5; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(x0, yPct(mastery)); ctx.lineTo(x1, yPct(mastery)); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1; }
+      const reference = referenceLine?.[r.stage];
+      if (reference !== undefined) { ctx.strokeStyle = "#ffb454"; ctx.globalAlpha = 0.8; ctx.setLineDash([2, 3]); ctx.beginPath(); ctx.moveTo(x0, yPct(reference)); ctx.lineTo(x1, yPct(reference)); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1; if (x1 - x0 > 90) { ctx.fillStyle = "#ffb454"; ctx.fillText("scripted explorer", x0 + 4, yPct(reference) - 3); } }
       bandStart = i + 1;
     }
   });

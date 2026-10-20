@@ -32,6 +32,14 @@
     "vision:world-camera": "vite-node scripts/preview-world.ts world-preview.png",
     "evolve": "vite-node scripts/evolve-overnight.ts",
     "evolve:ui-check": "node scripts/evolve-ui-check.mjs",
+    "evolve:baselines": "vite-node scripts/evolve-baselines.ts",
+    "evolve:swarm": "vite-node scripts/evolve-swarm.ts",
+    "evolve:captain": "vite-node scripts/evolve-captain.ts",
+    "evolve:oracle": "vite-node scripts/evolve-oracle.ts",
+    "evolve:first-visit": "vite-node scripts/evolve-first-visit.ts",
+    "evolve:guided": "vite-node scripts/evolve-guided.ts",
+    "evolve:lifelong": "vite-node scripts/evolve-lifelong.ts",
+    "evolve:driver-school": "vite-node scripts/evolve-driver-school.ts",
     "evolve:kenyon": "vite-node scripts/kenyon-sweep.ts --out=public/vision/robot/kenyon-sweep.json"
   },
   "devDependencies": {

@@ -3,11 +3,15 @@ import { SpikingNetwork, type BrainSnapshot } from "../core";
 import { mulberry32 } from "../vision/rng";
 import { runEpisode, type EpisodeResult } from "./drive";
 import { BASE_OBJECTIVE, NO_TRAITS, creditedGoals, episodeDescriptor, episodeTraits, overseer, scoreEpisode, type Objective, type Traits } from "./objective";
-import { sampleReality } from "./reality";
+import { applyKit, sampleReality, UPGRADED_KIT, type Reality, type RobotKit } from "./reality";
+import { waypointCourse } from "./courses";
+import { runLife, type LifeSpec } from "./life";
+import { DEFAULT_MAP_CAPTAIN } from "./map-captain";
 import { runScreen } from "./screen";
 import { buildScenario, type ScenarioSpec } from "./scenario";
 import { DEFAULT_RANGES, type RealityRanges } from "./reality";
 import type { HabitatKind } from "./habitats";
+import { DEFAULT_SENSE_MEMORY, SenseMemory, type SenseMemoryOptions } from "./sense-memory";
 
 export type StageDef = {
   id: string; title: string; blurb: string;
@@ -20,21 +24,38 @@ export type StageDef = {
   speedFeedback: "measured" | "command";
   /** Success rate (flags reached / flags) on the exam at which the stage counts as mastered. */
   mastery: number;
+  /**
+   * "search" (the default): find the flags in a place seen for the first time. "school": driver school, a waypoint course with
+   * the next waypoint's bearing handed over every tick (courses.ts); success is the share of waypoints. "life": a life of several
+   * trials in one place from the same dock (life.ts); success is the share of flags found.
+   */
+  kind?: "search" | "school" | "life";
+  /** What the robot carries on this stage when the run does not choose (a run set to the lean or the upgraded robot keeps its own). */
+  kit?: RobotKit;
+  /** Front-end settings this stage needs on top of the run's (always given, even with the memory switched off). */
+  memory?: Partial<SenseMemoryOptions>;
+  /** For a life: trials per life and where the flags stand. The clock per trial is `maxTicks`. */
+  life?: Omit<LifeSpec, "maxTicks">;
 };
 
 export const STAGES: StageDef[] = [
   { id: "meadow", title: "1 · Find the flag on an empty lawn", blurb: "No obstacles, an ideal drivetrain. Learn to turn until the pink flag appears, then drive to it.",
-    habitat: "lawn", difficulty: [0, 0], empty: true, goals: 1, minPath: 60, maxPath: 220, maxTicks: 1100, severity: [0, 0.2], speedFeedback: "measured", mastery: 0.85 },
+    habitat: "lawn", difficulty: [0, 0], empty: true, goals: 1, minPath: 60, maxPath: 220, maxTicks: 1450, severity: [0, 0.2], speedFeedback: "measured", mastery: 0.95 },
   { id: "search", title: "2 · Search a lightly cluttered place", blurb: "A few trees, tables and bollards; two flags in a row. Searching, not just steering.",
-    habitat: "mixed", difficulty: [0.1, 0.35], goals: 2, minPath: 90, maxPath: 340, maxTicks: 1500, severity: [0.2, 0.5], speedFeedback: "measured", mastery: 0.75 },
+    habitat: "mixed", difficulty: [0.1, 0.35], goals: 2, minPath: 90, maxPath: 340, maxTicks: 1950, severity: [0.2, 0.5], speedFeedback: "measured", mastery: 0.85 },
   { id: "outdoors", title: "3 · Lawn and pavement with branches and kerbs", blurb: "Thin twigs, kerbs, bollards, mud and sand; grass to paving to tarmac.",
-    habitat: "lawn", difficulty: [0.4, 0.8], goals: 2, minPath: 100, maxPath: 380, maxTicks: 1700, severity: [0.4, 0.8], speedFeedback: "measured", mastery: 0.65 },
+    habitat: "lawn", difficulty: [0.4, 0.8], goals: 2, minPath: 100, maxPath: 380, maxTicks: 2200, severity: [0.4, 0.8], speedFeedback: "measured", mastery: 0.75 },
   { id: "indoors", title: "4 · A flat: legs, feet, doors and two floors", blurb: "Table and chair legs, sofa feet, rugs, parquet and tile, doorways between rooms.",
-    habitat: "apartment", difficulty: [0.4, 0.8], goals: 2, minPath: 100, maxPath: 420, maxTicks: 1900, severity: [0.5, 0.9], speedFeedback: "measured", mastery: 0.6 },
+    habitat: "apartment", difficulty: [0.4, 0.8], goals: 2, minPath: 100, maxPath: 420, maxTicks: 2450, severity: [0.5, 0.9], speedFeedback: "measured", mastery: 0.7 },
   { id: "everywhere", title: "5 · Everywhere, with the real robot's flaws", blurb: "Any of the three places, a motor dead zone and lag, noisy eyes, no speed sensor. Three flags.",
-    habitat: "mixed", difficulty: [0.3, 0.9], goals: 3, minPath: 100, maxPath: 420, maxTicks: 2100, severity: [0.8, 1.3], speedFeedback: "command", mastery: 0.55 },
+    habitat: "mixed", difficulty: [0.3, 0.9], goals: 3, minPath: 100, maxPath: 420, maxTicks: 2750, severity: [0.8, 1.3], speedFeedback: "command", mastery: 0.65 },
   { id: "gauntlet", title: "6 · A bad day", blurb: "Flat battery, low light, wet floor, crowded rooms: the stage that decides what is worth carrying to hardware.",
-    habitat: "mixed", difficulty: [0.5, 1], goals: 3, minPath: 120, maxPath: 460, maxTicks: 2300, severity: [1.2, 1.9], speedFeedback: "command", mastery: 0.45 },
+    habitat: "mixed", difficulty: [0.5, 1], goals: 3, minPath: 120, maxPath: 460, maxTicks: 3000, severity: [1.2, 1.9], speedFeedback: "command", mastery: 0.55 },
+  { id: "school", title: "7 · Driver school", blurb: "Waypoint courses through clutter, the next waypoint's bearing handed over every tick as a captain does: learn to follow it round things, quickly and without stopping.",
+    habitat: "mixed", difficulty: [0.3, 0.9], goals: 1, minPath: 60, maxPath: 460, maxTicks: 1800, severity: [0.3, 1.0], speedFeedback: "measured", mastery: 0.6, kind: "school" },
+  { id: "life", title: "8 · Living in one place", blurb: "Three trials from the same dock, one flag each, five minutes each, with the upgraded robot (sharp flag detector, gyro, optical flow) and the map captain keeping its map.",
+    habitat: "mixed", difficulty: [0.4, 0.9], goals: 1, minPath: 100, maxPath: 460, maxTicks: 9000, severity: [0.4, 1.3], speedFeedback: "measured", mastery: 0.9, kind: "life",
+    kit: UPGRADED_KIT, memory: { escape: true, mapCaptain: { ...DEFAULT_MAP_CAPTAIN, keepMap: true } }, life: { trials: 3, placement: "favourite" } },
 ];
 
 export type CaseSpec = {
@@ -48,12 +69,18 @@ export type CaseSpec = {
   trace?: boolean;
   /** Echo-model beam sampling in degrees; 2 is the reference, 3 the resource-sparse setting. */
   rayStepDeg?: number;
+  /** Give the brain the short-term memory of sense-memory.ts (a remembered flag, covered ground, a back-out reflex). */
+  senseMemory?: boolean | SenseMemoryOptions;
+  /** Driver school: the flag's direction is handed to the brain as a captain would (see drive.ts); never used in exams. */
+  guided?: boolean;
   /** Run this genetic screen instead of a scored trial (see screen.ts). */
   screen?: import("./screen").ScreenKind;
   /** The seed this case was drawn with (so a hard case can be drawn again). */
   key?: number;
   /** Flaw ranges to draw the reality from, when they come from a measured robot. */
   realityRanges?: RealityRanges;
+  /** What the robot carries (the run's setting; a stage may override it). Absent: as built. */
+  kit?: RobotKit;
 };
 
 export type CaseOutcome = {
@@ -90,6 +117,8 @@ export type BatteryExtras = {
   hard?: HardCase[]; hardShare?: number;
   /** Share of current-or-later-stage trials that start in a dead-end pocket. */
   pocketShare?: number;
+  /** Share of current-stage trials run as driver school (see `guided`). */
+  guidedShare?: number;
   /** Relative chance of each earlier stage being the one rehearsed (index = stage); omitted means all equal. */
   replayWeights?: number[];
 };
@@ -120,7 +149,12 @@ export function trainingBattery(stageIndex: number, generation: number, runSeed:
     cases.push(caseFor(stage, hash(runSeed, generation, i), BASE_OBJECTIVE, pocket && stage === stageIndex ? { pocket: true } : undefined));
   }
   // The current stage uses the emphasis currently being tried; replayed stages are always scored the base way.
-  return cases.map((c) => (c.stage === stageIndex ? { ...c, objective } : c));
+  const rg = mulberry32(hash(runSeed, generation, 33));
+  return cases.map((c) => {
+    if (c.stage !== stageIndex) return c;
+    const guided = (STAGES[c.stage].kind ?? "search") === "search" && (extras.guidedShare ?? 0) > 0 && rg() < (extras.guidedShare ?? 0);
+    return { ...c, objective, ...(guided ? { guided: true } : {}) };
+  });
 }
 
 /** A fixed set of trials per stage, the same every time, so exam scores are comparable across the whole run. */
@@ -134,17 +168,59 @@ export function runCase(snapshot: BrainSnapshot, spec: CaseSpec): CaseOutcome {
     const r = runScreen(snapshot, spec.screen, spec.seed);
     return { stage: spec.stage, score: r.failed ? -1 : 0, traits: { ...NO_TRAITS }, descriptor: [], goals: 0, goalTarget: 0, ticks: 0, crashed: false, collisions: 0, pain: 0, reachFrac: 0, kind: "lawn", screen: r };
   }
-  const brain = SpikingNetwork.fromJSON(snapshot);
-  const scenario = buildScenario(spec.scenario);
-  const reality = sampleReality(mulberry32(hash(spec.seed, 4)), spec.severity, spec.speedFeedback, spec.realityRanges ?? DEFAULT_RANGES);
-  if (spec.rayStepDeg && spec.rayStepDeg !== 2) reality.sonar = { ...reality.sonar, rayStepDeg: spec.rayStepDeg };
-  const result: EpisodeResult = runEpisode(brain, scenario, reality, { seed: spec.seed, trace: spec.trace });
+  return runCaseWith(SpikingNetwork.fromJSON(snapshot), spec);
+}
+
+/** A case driven by any controller with a brain's step/reset (a brain, or a scripted driver for the baselines). */
+export function runCaseWith(brain: SpikingNetwork, spec: CaseSpec): CaseOutcome {
+  const stage = STAGES[spec.stage], kind = stage?.kind ?? "search", kit = spec.kit ?? stage?.kit;
+  const base = buildScenario(spec.scenario);
+  const realityOf = (salt: number): Reality => {
+    const reality = applyKit(sampleReality(mulberry32(salt === 0 ? hash(spec.seed, 4) : hash(spec.seed, 4, salt)), spec.severity, spec.speedFeedback, spec.realityRanges ?? DEFAULT_RANGES), kit);
+    if (spec.rayStepDeg && spec.rayStepDeg !== 2) reality.sonar = { ...reality.sonar, rayStepDeg: spec.rayStepDeg };
+    return reality;
+  };
+  const memory = memoryOf(spec, stage, kit);
+  if (kind === "life") {
+    const results = runLife(brain, base, { trials: stage.life?.trials ?? 3, maxTicks: stage.maxTicks, placement: stage.life?.placement ?? "favourite" }, spec.seed, new SenseMemory(memory || DEFAULT_SENSE_MEMORY), (t) => realityOf(t + 1), { trace: spec.trace });
+    return lifeOutcome(spec, results, base.kind);
+  }
+  const scenario = kind === "school" ? waypointCourse(base, spec.seed) ?? base : base;
+  const result: EpisodeResult = runEpisode(brain, scenario, realityOf(0), { seed: spec.seed, trace: spec.trace, memory, guided: spec.guided || kind === "school", ...(kind === "school" ? { stallCutoffSeconds: 0 } : {}) });
   return {
     stage: spec.stage, score: scoreEpisode(result, spec.objective), traits: episodeTraits(result), descriptor: episodeDescriptor(result),
     goals: result.goals, goalTarget: result.goalTarget, ticks: result.ticks, crashed: result.crashed, collisions: result.collisions, pain: result.pain,
     reachFrac: creditedGoals(result) / Math.max(1, result.goalTarget), kind: scenario.kind, trace: result.trace, goalsAt: result.goalsAt,
     watch: (() => { const w = overseer(result); return { reverse: w.reverse, wall: w.wall, pinSeconds: w.pinSeconds, recoveries: result.recoveries }; })(),
   };
+}
+
+/** One outcome for a whole life: scores, traits and watch averaged over its trials, flags counted over all of them. */
+function lifeOutcome(spec: CaseSpec, results: EpisodeResult[], kind: HabitatKind): CaseOutcome {
+  const n = Math.max(1, results.length), mean = (f: (r: EpisodeResult) => number): number => results.reduce((a, r) => a + f(r), 0) / n;
+  const traits = results.map(episodeTraits), descriptors = results.map(episodeDescriptor), watches = results.map((r) => overseer(r));
+  const avg = (k: keyof Traits): number => traits.reduce((a, t) => a + (t[k] ?? 0), 0) / n;
+  const last = results[results.length - 1];
+  return {
+    stage: spec.stage, score: mean((r) => scoreEpisode(r, spec.objective)),
+    traits: { search: avg("search"), safety: avg("safety"), speed: avg("speed"), smooth: avg("smooth"), tidy: avg("tidy") },
+    descriptor: (descriptors[0] ?? []).map((_, k) => descriptors.reduce((a, d) => a + d[k], 0) / n),
+    goals: results.reduce((a, r) => a + r.goals, 0), goalTarget: results.length, ticks: results.reduce((a, r) => a + r.ticks, 0), crashed: results.some((r) => r.crashed),
+    collisions: results.reduce((a, r) => a + r.collisions, 0), pain: mean((r) => r.pain),
+    reachFrac: mean((r) => creditedGoals(r) / Math.max(1, r.goalTarget)), kind, trace: last?.trace, goalsAt: last?.goalsAt,
+    watch: { reverse: watches.reduce((a, w) => a + w.reverse, 0) / n, wall: watches.reduce((a, w) => a + w.wall, 0) / n, pinSeconds: watches.reduce((a, w) => a + w.pinSeconds, 0) / n, recoveries: mean((r) => r.recoveries) },
+  };
+}
+
+/** The front end a case runs with: the run's setting, the stage's additions on top, and a map captain told the robot's flag detector. */
+export function memoryOf(spec: Pick<CaseSpec, "senseMemory">, stage: StageDef | undefined, kit: RobotKit | undefined): false | SenseMemoryOptions {
+  const run = spec.senseMemory === true ? DEFAULT_SENSE_MEMORY : spec.senseMemory || null;
+  if (!run && !stage?.memory) return false;
+  const merged: SenseMemoryOptions = { ...DEFAULT_SENSE_MEMORY, ...(run ?? {}), ...(stage?.memory ?? {}) };
+  if (merged.mapCaptain) merged.mapCaptain = { ...merged.mapCaptain, detector: kit?.flagDetector ?? 1, ...(kit?.mapCell ? { cell: kit.mapCell } : {}) };
+  // The escape turn only for a robot that measures its speed: without that it ended pinned far more often (lean robot, stages 5-6: 13 % of flags with it, 57 % without).
+  if (merged.escape && !(kit?.flow)) merged.escape = false;
+  return merged;
 }
 
 export function runCases(snapshot: BrainSnapshot, specs: CaseSpec[]): CaseOutcome[] {

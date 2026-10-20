@@ -15,6 +15,8 @@ import { buildScenario } from "./scenario";
 
 export type PolishOptions = {
   stage: number; seed: number;
+  /** Run the trials with the same short-term memory the brain is trained under. */
+  memory?: boolean | import("./sense-memory").SenseMemoryOptions;
   /** Trials to try (only the ones that reach every flag are learned from). */
   trials?: number; epochs?: number; rate?: number;
   plan?: BrainPlan;
@@ -30,7 +32,7 @@ export function polish(snapshot: BrainSnapshot, o: PolishOptions): PolishResult 
     const spec = caseFor(o.stage, 6_500_000 + o.seed * 31 + k);
     const scenario = buildScenario(spec.scenario);
     const reality = sampleReality(mulberry32(spec.seed + 4), spec.severity, spec.speedFeedback);
-    const result = runEpisode(driver, scenario, reality, { seed: spec.seed, record: true, stallCutoffSeconds: 0 });
+    const result = runEpisode(driver, scenario, reality, { seed: spec.seed, record: true, stallCutoffSeconds: 0, memory: o.memory });
     if (result.goals >= result.goalTarget && !result.crashed && result.samples && result.samples.length > 60) sequences.push(result.samples);
   }
   if (!sequences.length) return null;

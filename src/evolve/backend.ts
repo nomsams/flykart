@@ -8,7 +8,8 @@ export class InlineBackend implements EvalBackend {
   readonly size = 1;
   async evaluate(brains: BrainSnapshot[], cases: CaseSpec[]): Promise<CaseOutcome[][]> {
     const out: CaseOutcome[][] = [];
-    for (const brain of brains) { out.push(runCases(brain, cases)); await Promise.resolve(); }
+    // A real yield (a macrotask, not a microtask) after each brain, so timers and messages are not starved during a long run.
+    for (const brain of brains) { out.push(runCases(brain, cases)); await new Promise<void>((resolve) => setTimeout(resolve, 0)); }
     return out;
   }
 }

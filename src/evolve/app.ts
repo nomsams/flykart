@@ -5,8 +5,9 @@ import { mulberry32 } from "../vision/rng";
 import { ROBOT_PROFILE } from "../vision/robot";
 import { PoolBackend, type WorkerHandle, type WorkerJob, type WorkerReply } from "./backend";
 import { brainCost } from "./brain-size";
-import { STAGES, aggregate, caseFor, runCase, type CaseSpec } from "./cases";
-import { DEFAULT_VIEW, drawLandscape, drawProgress, stageColor, type LandscapeView } from "./charts";
+import { STAGES, aggregate, caseFor, memoryOf, runCase, type CaseSpec } from "./cases";
+import { DEFAULT_VIEW, drawLandscape, drawProgress, setReferenceLine, stageColor, type LandscapeView } from "./charts";
+import type { BaselineTable } from "./baselines";
 import { DEFAULT_CONFIG, EvolutionEngine, type EngineState } from "./engine";
 import { MAX_FOUNDERS, prepareFounders, readFounder, type Founder } from "./founders";
 import { browseRepository, defaultRepo, fetchBrainText, listFolder, parseGithubLink, type RemoteFile } from "./github";
@@ -17,6 +18,12 @@ import { brainFile, brainFile48, parseProgress, toProgress, type Progress } from
 import { RealityGapNote, sampleReality } from "./reality";
 import { CameraView, drawTopDown } from "./replay";
 import { buildScenario } from "./scenario";
+import { DEFAULT_CAPTAIN } from "./captain";
+import { DEFAULT_MAP_CAPTAIN } from "./map-captain";
+import { waypointCourse } from "./courses";
+import { lifeFlags } from "./life";
+import { applyKit, BASE_KIT, LEAN_KIT, UPGRADED_KIT } from "./reality";
+import { memoryFor } from "./sense-memory";
 import { runEpisode } from "./drive";
 import { deleteRun, listRuns, loadRun, saveRun } from "./store";
 import { Habitat3D } from "./view3d";
@@ -37,7 +44,11 @@ const app = {
   seedBrain: null as BrainSnapshot | null,
   /** Brain files chosen from the computer (valid ones), and the reasons the others were refused. */
   uploads: [] as Founder[], refused: [] as string[],
+  /** What simple scripted drivers find on each stage, measured once (see scripts/evolve-baselines.ts); null when the file is absent. */
+  baselines: null as BaselineTable | null,
   /** Which stage the table and the map show (null = all), and how the table is sorted. */
+  /** Until this time (ms) a notice owns the status line and the run loop leaves it alone. */
+  noticeUntil: 0,
   stageFilter: null as number | null, sort: { key: "stage", dir: 1 } as { key: string; dir: 1 | -1 },
   running: false, stopRequested: false,
   mode: "headless" as Mode,
@@ -100,9 +111,11 @@ function renderStages(): void {
     const status = result ? `${result.mastered ? "mastered" : "moved on without mastering"} · winner ${result.winner} · ${pct(result.reach)} flags`
       : stopped ? `stopped at ${pct(p.stalled!.reach)} · goal ${pct(p.stalled!.goal)}`
       : i === p.stage && !p.finished ? `climbing · ${maxima.length} local maxima kept` : "waiting";
+    const ref = app.baselines;
+    const reference = ref && ref.reach.explorer[i] !== undefined ? ` Reference on fresh trials (${ref.trialsPerStage}): scripted explorer ${pct(ref.reach.explorer[i])}, hand-written expert ${pct(ref.reach.expert[i])}, turn-and-go ${pct(ref.reach.spinner[i])}${ref.reach.visual ? `, the repository's visual brain ${pct(ref.reach.visual[i])}${ref.reach.visualCaptain ? ` (${pct(ref.reach.visualCaptain[i])} with the captain)` : ""}` : ""}.` : "";
     const kept = p.stage > i ? p.retention?.[i] : undefined;
     const keeping = kept ? ` <b style="color:${kept.reach >= kept.target ? "#6bd0a0" : "#ff9d7a"}">Kept now: ${pct(kept.reach)} (needs ${pct(kept.target)}).</b>` : "";
-    li.innerHTML = `<span><strong style="color:${stageColor(i)}">${st.title}</strong></span><span>${status}</span><small>Goal ${pct(st.mastery)} of flags found on fresh trials. ${best !== null ? `Best exam so far ${pct(best)}.` : ""}${keeping} ${STAGES[i]?.blurb ?? ""}</small>`;
+    li.innerHTML = `<span><strong style="color:${stageColor(i)}">${st.title}</strong></span><span>${status}</span><small>Goal ${pct(st.mastery)} of flags found on fresh trials. ${best !== null ? `Best exam so far ${pct(best)}.` : ""}${keeping}${reference} ${STAGES[i]?.blurb ?? ""}</small>`;
     const live = Boolean(app.engine) && !app.viewOnly;
     const tools = document.createElement("span"); tools.className = "evo-stage-tools";
     tools.innerHTML = `<label>Goal <input type="number" min="5" max="100" step="5" value="${Math.round(st.mastery * 100)}" data-goal="${i}" aria-label="Goal for stage ${i + 1}, percent of flags" ${live ? "" : "disabled"} /> %</label><button type="button" data-rerun="${i}" ${live && maxima.length ? "" : "disabled"}>Rerun this stage</button>`;
@@ -131,18 +144,32 @@ function refreshProgress(): void {
 
 function setStageGoal(stage: number, percent: number): void {
   if (!app.engine || app.viewOnly) return;
-  try { app.engine.setGoal(stage, percent / 100); refreshProgress(); setStatus(`The goal of stage ${stage + 1} is now ${Math.round(percent)}% of flags.`); }
-  catch (error) { setStatus(error instanceof Error ? error.message : String(error)); refreshProgress(); }
+  try { app.engine.setGoal(stage, percent / 100); refreshProgress(); notice(`The goal of stage ${stage + 1} is now ${Math.round(percent)}% of flags.`); }
+  catch (error) { notice(error instanceof Error ? error.message : String(error)); refreshProgress(); }
 }
 
-function rerunStage(stage: number, fromId?: string): void {
+/** Pause a running run after the current generation; resolves when it has stopped (or false if it has not within a minute). */
+async function pauseRun(): Promise<boolean> {
+  if (!app.running) return true;
+  app.stopRequested = true; notice("Pausing after this generation…");
+  for (let waited = 0; app.running && waited < 600; waited += 1) await new Promise((r) => setTimeout(r, 100));
+  return !app.running;
+}
+
+/** A message that stays on screen for a few seconds even while a headless run rewrites the status line every generation. */
+function notice(text: string): void { app.noticeUntil = Date.now() + 9000; setStatus(text); }
+
+async function rerunStage(stage: number, fromId?: string): Promise<void> {
   const engine = app.engine;
-  if (app.running) { setStatus("Pause the run first, then rerun the stage."); return; }
-  if (!engine || app.viewOnly) { setStatus("Open a saved run or start one first: this page is only showing a progress file."); return; }
-  const goal = Math.round(engine.goalFor(stage) * 100);
-  if (!window.confirm(`Rerun stage ${stage + 1} from ${fromId ?? "its best brain"}, with a goal of ${goal}% of flags?\n\nThe results of this stage and of later ones are dropped; later stages are rebuilt from the new winner.`)) return;
-  try { engine.rerunStage(stage, { fromId }); refreshProgress(); $("evo-play").textContent = "▶ Continue"; setStatus(`Stage ${stage + 1} will be climbed again. Press Continue.`); }
-  catch (error) { setStatus(error instanceof Error ? error.message : String(error)); }
+  if (!engine || app.viewOnly) { notice("Open a saved run or start one first: this page is only showing a progress file."); return; }
+  const goal = Math.round(engine.goalFor(stage) * 100), wasRunning = app.running;
+  if (!window.confirm(`Rerun stage ${stage + 1} from ${fromId ?? "its best brain"}, with a goal of ${goal}% of flags?\n\nThe results of this stage and of later ones are dropped; later stages are rebuilt from the new winner.${wasRunning ? "\n\nThe run pauses after the current generation and carries on from the rewound stage." : ""}`)) return;
+  if (wasRunning && !(await pauseRun())) { notice("The run did not pause in time. Press Pause, then try again."); return; }
+  try {
+    engine.rerunStage(stage, { fromId }); refreshProgress(); $("evo-play").textContent = "▶ Continue";
+    notice(`Stage ${stage + 1} will be climbed again.${wasRunning ? " Carrying on." : " Press Continue."}`);
+    if (wasRunning) void play();
+  } catch (error) { notice(error instanceof Error ? error.message : String(error)); }
 }
 
 function sortValue(m: Progress["maxima"][number], key: string): number | string {
@@ -365,6 +392,9 @@ function engineConfig(): Partial<typeof DEFAULT_CONFIG> {
     retainShare: Math.max(0, Math.min(1, Number($<HTMLInputElement>("evo-retain").value) / 100)),
     kenyonShare: Math.max(0, Math.min(1, Number($<HTMLInputElement>("evo-kenyon").value) / 100)),
     advanceAnyway: $<HTMLInputElement>("evo-advance").checked,
+    senseMemory: $<HTMLInputElement>("evo-memory").checked,
+    ...captainChoice(),
+    kit: kitChoice(),
   };
 }
 
@@ -391,6 +421,10 @@ async function ensureEngine(): Promise<EvolutionEngine> {
     // The two settings that may change while a run exists apply from the next generation.
     app.engine.state.config.keepPerStage = Math.max(1, Math.min(5, Math.round(Number($<HTMLInputElement>("evo-keep-stage").value) || 3)));
     app.engine.state.config.advanceAnyway = $<HTMLInputElement>("evo-advance").checked;
+    app.engine.state.config.senseMemory = $<HTMLInputElement>("evo-memory").checked;
+    const choice = captainChoice();
+    app.engine.state.config.captain = choice.captain ? (app.engine.state.config.captain ?? DEFAULT_CAPTAIN) : null;
+    app.engine.state.config.mapCaptain = choice.mapCaptain ? (app.engine.state.config.mapCaptain ?? DEFAULT_MAP_CAPTAIN) : null;
     app.engine.state.config.retainShare = Math.max(0, Math.min(1, Number($<HTMLInputElement>("evo-retain").value) / 100));
     app.engine.state.config.kenyonShare = Math.max(0, Math.min(1, Number($<HTMLInputElement>("evo-kenyon").value) / 100));
     // Keep the engine's state but point it at the current pool.
@@ -409,6 +443,7 @@ async function ensureEngine(): Promise<EvolutionEngine> {
 }
 
 function attach(engine: EvolutionEngine): void {
+  if (app.baselines) engine.setReference(app.baselines.reach.explorer);
   engine.on((event) => {
     if (event.type === "log") log(event.text);
     if (event.type === "finished") log("All requested stages are finished.");
@@ -435,7 +470,7 @@ async function play(): Promise<void> {
       if (app.mode === "watch" && now - app.lastDraw > 250) { app.lastDraw = now; renderAll(); }
       else if (now - app.lastStatus > 1500) { app.lastStatus = now; renderSummary(); }
       if (record.event) { renderAll(); }
-      setStatus(`${app.mode === "headless" ? "Headless · " : ""}generation ${record.gen} · stage ${record.stage + 1} · climb ${record.branch + 1} (${record.branchType}) · ${app.workers} workers`);
+      if (Date.now() >= app.noticeUntil) setStatus(`${app.mode === "headless" ? "Headless · " : ""}generation ${record.gen} · stage ${record.stage + 1} · climb ${record.branch + 1} (${record.branchType}) · ${app.workers} workers`);
       if (Date.now() - app.lastSave > 30_000) { app.lastSave = Date.now(); void saveRun(name, engine.state).catch(() => undefined); }
     }
   } catch (error) {
@@ -478,6 +513,41 @@ function populateWatchBrains(): void {
   if (options.some(([v]) => v === keep)) select.value = keep;
 }
 
+/** The page's robot choice. */
+function kitChoice(): typeof BASE_KIT {
+  const v = $<HTMLSelectElement>("evo-kit").value;
+  return v === "upgraded" ? UPGRADED_KIT : v === "lean" ? LEAN_KIT : BASE_KIT;
+}
+
+/**
+ * Hand the watched trial to the 3D robot habitat (robot.html): the brain, the trial's habitat with its start and flags, and the
+ * robot and captain chosen here. The 3D page reads it from local storage and builds the same place.
+ */
+async function openInRobot(): Promise<void> {
+  const id = $<HTMLSelectElement>("w-brain").value;
+  let brain = brainOf(id);
+  if (!brain) { try { brain = app.seedBrain ?? (await loadBundledBrain()); } catch { setStatus("No brain to hand over yet."); return; } }
+  const stageIndex = Number($<HTMLSelectElement>("w-stage").value), seed = Math.max(1, Number($<HTMLInputElement>("w-seed").value) || 1);
+  const spec = caseFor(stageIndex, seed, BASE_OBJECTIVE, { severity: Number($<HTMLInputElement>("w-severity").value) || 0 });
+  const habitatChoice = $<HTMLSelectElement>("w-habitat").value;
+  if (habitatChoice !== "auto") spec.scenario = { ...spec.scenario, habitat: habitatChoice as HabitatKind };
+  const stage = STAGES[stageIndex], kitValue = $<HTMLSelectElement>("evo-kit").value, mode = $<HTMLSelectElement>("evo-captain-mode").value;
+  const handoff = {
+    brain: brainFile(brain, { fitness: 0, generation: 0, label: `handed over from Evolve (${id || "seed"})`, run: $<HTMLInputElement>("evo-name").value || "evolve" }),
+    scenario: { ...spec.scenario, goals: Math.min(3, spec.scenario.goals), maxTicks: Math.max(spec.scenario.maxTicks, 9000) },
+    // The stage's own robot when it has one and the run chose the robot as built (stage 8); the 3D page has the three robots.
+    kit: kitValue === "base" && stage.kit ? "upgraded" : kitValue, captain: stage.kind === "life" ? "map" : mode,
+  };
+  try { localStorage.setItem("flykart-evolve-handoff", JSON.stringify(handoff)); } catch { setStatus("This browser does not allow local storage, so the trial cannot be handed over."); return; }
+  window.open(`${import.meta.env.BASE_URL}robot.html?evolve=1`, "_blank");
+}
+
+/** The page's captain choice as engine settings. */
+function captainChoice(): { captain: typeof DEFAULT_CAPTAIN | null; mapCaptain: typeof DEFAULT_MAP_CAPTAIN | null } {
+  const mode = $<HTMLSelectElement>("evo-captain-mode").value;
+  return { captain: mode === "heuristic" ? DEFAULT_CAPTAIN : null, mapCaptain: mode === "map" ? DEFAULT_MAP_CAPTAIN : null };
+}
+
 async function runWatch(): Promise<void> {
   const id = $<HTMLSelectElement>("w-brain").value;
   let brain = brainOf(id);
@@ -492,9 +562,14 @@ async function runWatch(): Promise<void> {
   $("w-run").setAttribute("disabled", "true");
   $("evo-watch-status").textContent = "Running the trial…";
   await new Promise((r) => setTimeout(r, 20));
-  const scenario = buildScenario(spec.scenario);
-  const reality = sampleReality(mulberry32(spec.seed + 4), spec.severity, spec.speedFeedback);
-  const result = runEpisode(SpikingNetwork.fromJSON(brain), scenario, reality, { seed: spec.seed, trace: true, traceEvery: 2 });
+  // Driver school shows one course; a life shows its first trial, with the stage's robot and front end.
+  const st = STAGES[stageIndex], kind = st.kind ?? "search", config = app.engine ? app.engine.config : DEFAULT_CONFIG, kit = st.kit ?? config.kit;
+  const base = buildScenario(spec.scenario);
+  const scenario = kind === "school" ? waypointCourse(base, spec.seed) ?? base
+    : kind === "life" ? { ...base, goals: [lifeFlags(base, { trials: 1, maxTicks: st.maxTicks, placement: st.life?.placement ?? "favourite" }, spec.seed)[0]], spec: { ...base.spec, maxTicks: st.maxTicks, goals: 1 } } : base;
+  const reality = applyKit(sampleReality(mulberry32(spec.seed + 4), spec.severity, spec.speedFeedback), kit);
+  const memory = memoryOf({ senseMemory: memoryFor(config.senseMemory, config.captain, config.mapCaptain) }, st, kit);
+  const result = runEpisode(SpikingNetwork.fromJSON(brain), scenario, reality, { seed: spec.seed, trace: true, traceEvery: 2, memory, guided: kind === "school", ...(kind === "search" ? {} : { stallCutoffSeconds: 0 }) });
   $("w-run").removeAttribute("disabled");
   camera.setWorld(scenario.world, scenario.goals);
   const use3d = $<HTMLInputElement>("w-3d").checked;
@@ -708,6 +783,7 @@ function wire(): void {
   $("evo-moveon").addEventListener("click", () => { if (!app.engine || app.running || app.viewOnly) return; app.engine.moveOn(); refreshProgress(); void play(); });
   $("evo-gauntlet").addEventListener("click", () => void runGauntlet());
   $("w-run").addEventListener("click", () => void runWatch());
+  $("w-robot").addEventListener("click", () => void openInRobot());
   $("w-next").addEventListener("click", () => { const el = $<HTMLInputElement>("w-seed"); el.value = String((Number(el.value) || 1) + 1); void runWatch(); });
   $("g-reroll").addEventListener("click", () => { gallerySeed += 5; renderGallery(); });
   $("g-3d").addEventListener("change", (e) => { const on = (e.target as HTMLInputElement).checked; $("g-3d-canvas").hidden = !on; if (on) show3d("apartment"); else gallery3d?.stop(); });
@@ -730,6 +806,7 @@ function wire(): void {
   window.addEventListener("resize", () => { drawMap(); habitat3d?.resize(); gallery3d?.resize(); });
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && app.running) void acquireKeepAwake(); });
   window.addEventListener("beforeunload", () => { const s = currentState(); if (s) { try { void saveRun($<HTMLInputElement>("evo-name").value, s); } catch { /* best effort */ } } });
+  void fetch("./evolve-baselines.json").then(async (r) => { const text = await r.text(); if (text.trimStart().startsWith("<")) return; const table = JSON.parse(text) as BaselineTable; if (table?.format !== "flykart-evolve-baselines") return; app.baselines = table; setReferenceLine(table.reach.explorer); app.engine?.setReference(table.reach.explorer); renderStages(); drawMap(); }).catch(() => undefined);
   renderGallery(); renderNotes(); populateWatchBrains(); drawMap();
   void deleteRun; // exported for the console; not wired to a button on purpose
 }

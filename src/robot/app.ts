@@ -28,6 +28,13 @@ import { Action, SpikingNetwork, clamp } from "../core";
 import { controllerCheckpoint, exportVisionBrain, importFile } from "../vision/format";
 import { Perceiver, VisionModel, validateVisionModel } from "../vision/perception";
 import { worldDomain } from "../vision/world/worldDomain";
+import { EvolvePilot, PILOT_KITS, type PilotCaptain, type PilotKitName, type PilotStep } from "./evolve-pilot";
+import { buildScenario, type ScenarioSpec } from "../evolve/scenario";
+import { habitatObjects, HABITAT_FLOOR } from "./habitat-bridge";
+import type { HabitatKind } from "../evolve/habitats";
+import { SolidIndex } from "../evolve/solid-index";
+import { SECTORS, SURFACE_VALUE, surfaceAt, type WorldDef } from "../vision/world/world";
+import { gaussian, mulberry32 } from "../vision/rng";
 import { sensorsFromEstimates } from "../vision/interface";
 import { Firmware } from "./firmware";
 import { RoomMemory, DEFAULT_MEMORY, MemorySettings, validateMemorySettings } from "./memory";
@@ -162,6 +169,12 @@ let mapRangeEstimate:RangeEstimate|null=null;
 let rangeMemory=memory;
 let controller: SpikingNetwork | null = null;
 let perceiver: Perceiver | null = null;
+// Evolve brain test: the pilot (Evolve front end + captain), its robot and captain, the camera's whole 160 x 120 frame.
+let pilot: EvolvePilot | null = null, pilotKit: PilotKitName = "lean", pilotCaptain: PilotCaptain = "map", lastPilot: PilotStep | null = null;
+let cameraFull: Uint8ClampedArray | null = null, cameraFresh = false;
+// The Evolve habitat last built, for perception "as Evolve": clearance from its geometry plus noise instead of the camera network.
+let pilotWorld: { index: SolidIndex; world: WorldDef } | null = null, pilotPerception: "simulated" | "network" = "simulated";
+const pilotEstimates = new Float32Array(10), pilotTruth = new Array(10).fill(0), pilotNoise = mulberry32(99);
 let brainDomain: "world" | "track" = "world";
 let raceRecipe:TrainingRecipe|undefined;
 let brainName = "Bundled robot world brain";
@@ -216,6 +229,7 @@ const learningPanel=document.createElement("section");learningPanel.className="c
 const editTools=document.createElement("div");editTools.className="scene-edit-tools";editTools.innerHTML='<label>Scene tool <select id="scene-tool"><option value="orbit">Orbit & select</option><option value="move">Move selected robot / item</option><option value="rotate">Rotate selected robot / item</option><option value="trail">Draw trail on floor</option></select></label><button id="select-robot">Select robot</button><button id="rotate-left">↶ 15°</button><button id="rotate-right">↷ 15°</button><span>Move: drag the selected body. Rotate: drag around it. Use the inspector for exact values.</span>';
 root.querySelector(".stage")!.after(editTools);
 el<HTMLSelectElement>("drive-mode").add(new Option("Fly + sugar memory steering","reward"));
+el<HTMLSelectElement>("drive-mode").add(new Option("Evolve brain · Evolve front end + captain","evolve"));
 el<HTMLSelectElement>("console-filter").add(new Option("reward","reward"));
 el("room-map").closest(".map-card")!.querySelector(".sensor-title span")!.id="kenyon-title";
 function clearMemory():void {roomScan.clear(); memory=memory.settings.count===memorySettings.count&&memory.settings.sparsity===memorySettings.sparsity&&memory.settings.rareWeighting===memorySettings.rareWeighting?memory.fresh():new RoomMemory(memorySettings);swarm?.reset();sugarPolicy.reset();places=new VisualPlaces(); }
@@ -330,8 +344,8 @@ function validateConfig(raw: unknown): RobotConfig { return validateRobotConfig(
 function validateWiring(raw: unknown): Wiring {
   const w = raw as Wiring;
   if (!w || !["esp32-cam", "uno"].includes(w.board) || ["commonGround", "echoDivider", "sdCard"].some(k => typeof w[k as keyof Wiring] !== "boolean")) throw new Error("Invalid wiring profile.");
-  if ([w.in1, w.in2, w.in3, w.in4, w.ena, w.enb, w.trig, w.echo, w.vibration??-1].some(n => !Number.isInteger(n) || n < -1 || n > 39)) throw new Error("Invalid pin number.");
-  return { vibration:w.vibration??-1, board: w.board, in1: w.in1, in2: w.in2, in3: w.in3, in4: w.in4, ena: w.ena, enb: w.enb, trig: w.trig, echo: w.echo, commonGround: w.commonGround, echoDivider: w.echoDivider, sdCard: w.sdCard };
+  if ([w.in1, w.in2, w.in3, w.in4, w.ena, w.enb, w.trig, w.echo, w.vibration??-1, w.bumper??-1].some(n => !Number.isInteger(n) || n < -1 || n > 39)) throw new Error("Invalid pin number.");
+  return { vibration:w.vibration??-1, bumper:w.bumper??-1, board: w.board, in1: w.in1, in2: w.in2, in3: w.in3, in4: w.in4, ena: w.ena, enb: w.enb, trig: w.trig, echo: w.echo, commonGround: w.commonGround, echoDivider: w.echoDivider, sdCard: w.sdCard };
 }
 
 function validateFloor(raw: unknown): string { if (raw === undefined) return "#b7bea7"; if (typeof raw !== "string" || !/^#[0-9a-f]{6}$/i.test(raw)) throw new Error("Invalid floor colour."); return raw; }
@@ -372,7 +386,7 @@ function restoreLocal(): void {
     startPose=nextPose;physics.pose={...startPose};physics.odometry={...startPose};mission=nextMission;trialSettings=learned.trialJudge;fillTrialJudge();if(learned.memoryEnabled!==undefined)el<HTMLInputElement>("memory-enabled").checked=learned.memoryEnabled;memorySettings=learned.memorySettings;visionSettings=learned.visionSettings;memory=learned.memory;sugarPolicy=learned.policy;calibration=learned.calibration;compensationEnabled=learned.compensationEnabled;places=learned.places;estimator=new StateEstimator(physics.pose,calibration);el<HTMLInputElement>("sugar-learn").checked=learned.learn;if(learned.lifecycle)loadJourney(learned.lifecycle);
     if(saved){raceRecipe=importFile(JSON.stringify(data.controller)).trainingRecipe;controller=saved.controller;perceiver=saved.perceiver;brainDomain=saved.domain;brainName=saved.name;brainFitness=saved.fitness;brainGeneration=saved.generation;estimates=new Float32Array(perceiver.estimateCount);sensors=new Array(controller.inputCount).fill(0);}
     program=appliedProgram=PROGRAMS.some(p=>p.id===data.program)?data.program:"custom";
-    el<HTMLSelectElement>("drive-mode").value=["fly","manual","sketch","reward","task","coach"].includes(data.mode)?data.mode:"sketch";
+    el<HTMLSelectElement>("drive-mode").value=["fly","manual","sketch","reward","task","coach","evolve"].includes(data.mode)?data.mode:"sketch";
   } catch { message("Saved habitat could not be restored; using the workshop preset.",true); }
 }
 function sceneEditSnapshot():SceneEdit{return {objects:structuredClone(objects),floorColour,startPose:{...startPose},robotPose:{...physics.pose},mission:structuredClone(mission),journey:journeySnapshot()};}
@@ -427,7 +441,7 @@ function fillHardware(): void {
   previewWiring(wiring);
 }
 function readVibration(){return validateVibration({enabled:check("vibration-enabled"),activeLow:check("vibration-active-low"),gpio33Access:check("vibration-gpio33"),sensitivity:Number(value("vibration-sensitivity")),debounceMs:Number(value("vibration-debounce")),holdMs:Number(value("vibration-hold"))});}
-function readWiring(): Wiring { return { vibration:Number(value("wire-vibration")), board: value("board") as Wiring["board"], in1: Number(value("wire-in1")), in2: Number(value("wire-in2")), in3: Number(value("wire-in3")), in4: Number(value("wire-in4")), ena: Number(value("wire-ena")), enb: Number(value("wire-enb")), trig: Number(value("wire-trig")), echo: Number(value("wire-echo")), commonGround: check("common-ground"), echoDivider: check("echo-divider"), sdCard: check("sd-card") }; }
+function readWiring(): Wiring { return { vibration:Number(value("wire-vibration")), bumper:wiring.bumper??-1, board: value("board") as Wiring["board"], in1: Number(value("wire-in1")), in2: Number(value("wire-in2")), in3: Number(value("wire-in3")), in4: Number(value("wire-in4")), ena: Number(value("wire-ena")), enb: Number(value("wire-enb")), trig: Number(value("wire-trig")), echo: Number(value("wire-echo")), commonGround: check("common-ground"), echoDivider: check("echo-divider"), sdCard: check("sd-card") }; }
 function previewWiring(w: Wiring): void {
   const voltage = Number(value("component-voltage"));
   const c = { ...physics.config, voltage: Number.isFinite(voltage) && voltage > 0 ? voltage : physics.config.voltage, cameraEnabled: check("camera-enabled"), sonarEnabled: check("sonar-enabled"), vibration:readVibration() };
@@ -440,7 +454,7 @@ function hardwareChanged(): void { vibration=new VibrationSensor(noiseConfig.see
 
 function log(kind: EventKind, text: string, data?: unknown): void { if (check("log-enabled")) consoleLog.push(simTime, kind, text, data); }
 function setRunning(next: boolean, reason = "operator"): void { if (running !== next) log("system", next ? "Simulation running" : `Simulation paused: ${reason}`); running = next; pauseReason = reason; el("run").textContent = running ? "Ⅱ Pause simulation" : "▶ Run simulation"; }
-function resetRobot(): void {roomScan.clear(); scene.clearDrivingTrail(); sensorTiming.reset();vibration=new VibrationSensor(noiseConfig.seed); setRunning(false);targetTracker=new TargetTracker();taskSeen={...EMPTY_TARGET};cameraDelay=new CameraDelay(cameraDelay.seconds);liveRecorder=new EpisodeRecorder();liveEpisode++; physics.reset();physics.pose={...startPose};physics.odometry={...startPose};trialJudge=new RobotTrialJudge(trialSettings,physics.pose);estimator=new StateEstimator(startPose,calibration);places.reset();resetObjectives();swarm?.reset(); sonar = new RobotSonar(); noise = new NoiseSource(noiseConfig); driveCheck = new DrivetrainCheck(); phaseIndex = -1; controller?.reset(); perceiver?.reset(); action = { steer: 0, throttle: 0, brake: 0 }; requests = motorRequests(action, adapterConfig); estimates.fill(0); sensors.fill(0); simTime = 0; cameraFrame = 0; neuralLogTime = -Infinity; captureTime = -Infinity; actualPWM = [0, 0]; firmware = new Firmware(firmware.source); keys.clear(); log("system", "Robot and program clock reset; room memory retained"); }
+function resetRobot(): void {roomScan.clear(); scene.clearDrivingTrail(); sensorTiming.reset();vibration=new VibrationSensor(noiseConfig.seed); setRunning(false);targetTracker=new TargetTracker();taskSeen={...EMPTY_TARGET};cameraDelay=new CameraDelay(cameraDelay.seconds);liveRecorder=new EpisodeRecorder();liveEpisode++; pilot?.reset();lastPilot=null;scene.showPilot(null,null); physics.reset();physics.pose={...startPose};physics.odometry={...startPose};trialJudge=new RobotTrialJudge(trialSettings,physics.pose);estimator=new StateEstimator(startPose,calibration);places.reset();resetObjectives();swarm?.reset(); sonar = new RobotSonar(); noise = new NoiseSource(noiseConfig); driveCheck = new DrivetrainCheck(); phaseIndex = -1; controller?.reset(); perceiver?.reset(); action = { steer: 0, throttle: 0, brake: 0 }; requests = motorRequests(action, adapterConfig); estimates.fill(0); sensors.fill(0); simTime = 0; cameraFrame = 0; neuralLogTime = -Infinity; captureTime = -Infinity; actualPWM = [0, 0]; firmware = new Firmware(firmware.source); keys.clear(); log("system", "Robot and program clock reset; room memory retained"); }
 function applyCode(source: string): void {
   if (hardwarePanel?.busy) { codeMessage("Disconnect hardware before changing controller code.", true); return; }
   if (training) endTraining("Sketch changed; training stopped.");
@@ -533,7 +547,7 @@ function capture(learn=false): void {
   const frame = scene.capture(width, height, physics.config.cameraEnabled, noise,(p,d)=>cameraDelay.deliver(p,d,simTime));
   taskRaw=frame.planar;taskWidth=width;taskHeight=height;taskSeen=targetTracker.see(taskRaw,width,height,taskSettings.target,cameraDelay.capturedAt,!frame.dropped&&physics.config.cameraEnabled);
   cameraMotion.see(frame.planar,cameraDelay.capturedAt,!frame.dropped&&physics.config.cameraEnabled);
-  cameraFrame++; cameraRGB = frame.rgb; cameraDropped = frame.dropped;
+  cameraFrame++; cameraRGB = frame.rgb; cameraDropped = frame.dropped; cameraFull = frame.dropped ? null : frame.full; cameraFresh = true;
   log("camera", `Frame ${cameraFrame} · 160×120 RGB565 · mean RGB ${cameraRGB.map(n => Math.round(n)).join(",")} · ${cameraDropped ? "missing/black frame" : "delivered"}`, { frame: cameraFrame, rgb: cameraRGB, dropped: cameraDropped });
   setText("retina-size", `${width} × ${height}`);
   const body = neuralBody();
@@ -543,8 +557,8 @@ function capture(learn=false): void {
   training?.recorder.frame(cameraFrame,width,height,processed,frame.dropped,frame.planar);liveRecorder.frame(cameraFrame,width,height,processed,frame.dropped,frame.planar);researchPanel?.frame(cameraFrame,width,height,processed,frame.planar,frame.dropped);taskFrameRecorder?.frame(cameraFrame,width,height,processed,frame.dropped,frame.planar);compactFeatures=compactInput(el<HTMLCanvasElement>("camera").getContext("2d")!.getImageData(0,0,160,120).data,sonar.reading.echo?sonar.metres*100:null,actualPWM);showSwarmViews();
   if(learn&&physics.config.cameraEnabled&&!frame.dropped&&(!researchPanel||check("place-enabled")))places.observe(Array.from(visualFeatures(processed,width,height)),estimator,simTime);
   if(returnToPlace&&!cue.strength){const navigation=places.cue(estimator.pose);if(navigation)cue={...cue,...navigation};}
-  if (brainDomain === "world" && physics.config.sonarEnabled) estimates[4] = Math.max(estimates[4], sonar.closeness);
-  if (brainDomain === "world" && physics.config.cameraEnabled && perceiver) {
+  if (brainDomain === "world" && physics.config.sonarEnabled && value("drive-mode") !== "evolve") estimates[4] = Math.max(estimates[4], sonar.closeness);
+  if (brainDomain === "world" && physics.config.cameraEnabled && perceiver && value("drive-mode") !== "evolve") {
     const remembered = memory.observe(visualFeatures(processed,width,height), estimates,learn&&check("memory-enabled"));
     if (check("memory-enabled") && remembered) for (let k = 0; k < estimates.length; k++) estimates[k] = estimates[k] * .8 + remembered[k] * .2;
   }
@@ -557,6 +571,109 @@ function capture(learn=false): void {
   captureTime = simTime;
 }
 function neuralBody() { return { speed: clamp((physics.left + physics.right) / 2 / .99, -1, 1), lastSteer: action.steer, lastDrive: action.throttle - (action.reverse ?? 0), sonarCloseness: sonar.closeness, sonarStrength: +sonar.reading.echo }; }
+/** One control tick of an Evolve brain behind its own front end (src/robot/evolve-pilot.ts). */
+function pilotStep(): Action {
+  pilot ??= new EvolvePilot(pilotKit, pilotCaptain);
+  // The collision sensor: a front bumper switch, pressed while the body is in contact and the robot drives forward.
+  const bumped = physics.blocked && action.throttle > (action.reverse ?? 0);
+  const step = pilot.step(controller!, { estimates: pilotClearance(), frame: cameraFull, frameFresh: cameraFresh, hfovDeg: physics.config.cameraFov, body: neuralBody(), sonar: { closeness: sonar.closeness, echo: sonar.reading.echo },
+    bumped, odometry: estimator.pose, truth: { heading: physics.pose.heading, speed: physics.speed }, deadband: physics.config.deadband });
+  cameraFresh = false; lastPilot = step;
+  for (let k = 0; k < sensors.length && k < step.sensors.length; k++) sensors[k] = step.sensors[k];
+  scene.showPilot(step.waypoint, step.goal);
+  return step.action;
+}
+/**
+ * The clearance estimates the pilot gives the brain. "simulated" (Evolve's way, the way the brains were bred): the true clearance of
+ * the Evolve habitat last built, plus noise, refreshed with each camera frame. "network": the camera network on the 3D render, which
+ * was trained on the Vision lab's software camera and misreads these rooms (it reads parquet and walls as obstacles all round).
+ */
+function pilotClearance(): ArrayLike<number> {
+  if (pilotPerception === "network" || !pilotWorld) return estimates;
+  if (cameraFresh) {
+    const M = 0.011, x = physics.pose.x / M, y = physics.pose.z / M, h = physics.pose.heading;
+    pilotWorld.index.clearance(x, y, h, pilotTruth, true);
+    pilotTruth[SECTORS] = SURFACE_VALUE[surfaceAt(pilotWorld.world, x + Math.cos(h) * 28, y + Math.sin(h) * 28)];
+    for (let k = 0; k < 10; k++) pilotEstimates[k] = k < SECTORS ? Math.max(0, Math.min(1, pilotTruth[k] + gaussian(pilotNoise) * 0.05)) : pilotTruth[k];
+  }
+  return pilotEstimates;
+}
+/** The Evolve brain test panel: robot, captain, repository brains, an Evolve habitat with flags, the lean robot preset. */
+function setupEvolvePanel(): void {
+  const panel = document.createElement("section"); panel.className = "card"; panel.id = "evolve-panel";
+  panel.innerHTML = `<div class="card-head"><h2>Evolve brain test</h2><span>SAME FRONT END</span></div>
+<p class="muted" style="font-size:11px">Drives a FlyKart Evolve brain as it was bred: Evolve's flag detector on this camera, the remembered flag, the reflexes and a captain. Pick <b>Evolve brain</b> as the motor request source above.</p>
+<label class="pilot-field">Robot <select id="pilot-kit">${(Object.keys(PILOT_KITS) as PilotKitName[]).map(k => `<option value="${k}"${k === "lean" ? " selected" : ""}>${PILOT_KITS[k].title}</option>`).join("")}</select></label>
+<label class="pilot-field">Perception <select id="pilot-perception"><option value="simulated" selected>Simulated estimates, as Evolve (needs an Evolve habitat)</option><option value="network">Camera network on the 3D render</option></select></label>
+<label class="pilot-field">Captain <select id="pilot-captain"><option value="map" selected>Map captain · maps, plans, Bayesian search</option><option value="heuristic">Heuristic captain</option><option value="none">None · the brain alone</option></select></label>
+<div class="row"><select id="pilot-brain" aria-label="Repository Evolve brain"><option value="">Repository Evolve brain…</option></select><button id="pilot-load-brain">Load</button></div>
+<div class="row pilot-habitat"><select id="pilot-habitat" aria-label="Evolve habitat"><option value="apartment">Flat</option><option value="lawn">Lawn</option><option value="street">Pavement</option></select><input id="pilot-seed" type="number" min="1" max="999999" value="3" title="Habitat seed" aria-label="Habitat seed"><input id="pilot-clutter" type="number" min="0" max="1" step="0.1" value="0.6" title="Clutter, 0 to 1" aria-label="Clutter"><input id="pilot-flags" type="number" min="1" max="3" value="2" title="Flags" aria-label="Flags"></div>
+<div class="row"><button id="pilot-build">Build Evolve habitat + flags</button><button id="pilot-lean">Set up lean robot</button></div>
+<p id="pilot-status" class="muted" style="font-size:11px">Not driving.</p>`;
+  el("drive-mode").closest(".card")!.after(panel);
+  const fresh = (): void => { pilot = null; lastPilot = null; scene.showPilot(null, null); };
+  el("pilot-kit").addEventListener("change", () => { pilotKit = value("pilot-kit") as PilotKitName; fresh(); });
+  el("pilot-captain").addEventListener("change", () => { pilotCaptain = value("pilot-captain") as PilotCaptain; fresh(); });
+  el("pilot-perception").addEventListener("change", () => { pilotPerception = value("pilot-perception") as "simulated" | "network"; fresh(); });
+  void fetch(`${import.meta.env.BASE_URL}evolve-brains/index.json`).then(r => r.ok ? r.json() : []).then((list: { file: string; title: string }[]) => {
+    for (const b of list) el<HTMLSelectElement>("pilot-brain").add(new Option(b.title, b.file));
+  }).catch(() => undefined);
+  button("pilot-load-brain", () => safe(async () => {
+    const file = value("pilot-brain"); if (!file) throw new Error("Choose a repository Evolve brain first.");
+    const r = await fetch(`${import.meta.env.BASE_URL}evolve-brains/${file}`); if (!r.ok) throw new Error(`Cannot load ${file}`);
+    installBrain(await r.text()); brainName = el<HTMLSelectElement>("pilot-brain").selectedOptions[0]?.text ?? brainName; setText("brain-name", brainName); fresh(); useEvolveSource();
+  }));
+  button("pilot-build", () => safe(() => buildEvolveHabitat(value("pilot-habitat") as HabitatKind, Number(value("pilot-seed")) || 1, Number(value("pilot-clutter")), Number(value("pilot-flags")) || 1)));
+  button("pilot-lean", () => safe(() => setUpLeanRobot()));
+}
+/** The motor source for an Evolve brain: the "04 · Fly brain" sketch (it passes the brain's motor requests to the motors), driven by the pilot. */
+function useEvolveSource(): void { if (program !== "fly") chooseProgram("fly"); el<HTMLSelectElement>("drive-mode").value = "evolve"; }
+/** An Evolve habitat (as its trials build it), with the trial's start and its flags drawn as Evolve flags. */
+function buildEvolveHabitat(kind: HabitatKind, seed: number, clutter: number, flags: number): void {
+  buildEvolveScenario({ habitat: kind, seed, difficulty: Math.max(0, Math.min(1, clutter)), goals: Math.max(1, Math.min(3, Math.round(flags))), minPath: 100, maxPath: 420, maxTicks: 9000 });
+}
+/** Build an Evolve trial's place: its habitat, its start (moved clear if this larger robot does not fit there) and its flags. */
+function buildEvolveScenario(spec: ScenarioSpec): void {
+  const sc = buildScenario(spec), kind = sc.kind, seed = spec.seed, clutter = spec.difficulty;
+  const M = 0.011;
+  editWorld();
+  // Evolve's kart is a 9 cm disc; this robot is 26 x 17 cm. A start that is clear for the kart can overlap furniture here, so take the
+  // nearest clear pose (rings of 5 cm out to 60 cm, any of 16 headings, the trial's own heading first).
+  const want = { x: sc.start.x * M, z: sc.start.y * M, heading: sc.start.heading }, nextObjects = habitatObjects(sc.world);
+  startPose = want;
+  search: for (let r = 0; r <= 0.6; r += 0.05) for (let k = 0; k < (r === 0 ? 1 : 16); k++) for (let j = 0; j < 16; j++) {
+    const p = { x: want.x + r * Math.cos((k / 16) * Math.PI * 2), z: want.z + r * Math.sin((k / 16) * Math.PI * 2), heading: want.heading + (j / 16) * Math.PI * 2 };
+    if (!placementError(p, physics.config, nextObjects)) { startPose = p; break search; }
+  }
+  objects = nextObjects; floorColour = HABITAT_FLOOR[sc.kind]; selected = null; pilotWorld = { index: new SolidIndex(sc.world, mulberry32(1)), world: sc.world };
+  mission = { settings: { ...DEFAULT_OBJECTIVE, mode: "sugar" }, goals: sc.goals.map((g, i) => ({ id: `evolve-flag-${i + 1}`, x: g.x * M, z: g.y * M, yaw: 0, radius: 0.26, amount: 10, style: "flag" as const })), trail: [] };
+  worldChanged(); selectObject(null); resetRobot(); resetObjectives(); scene.rebuildMission(mission);
+  const presetSelect = el<HTMLSelectElement>("preset"); if (!Array.from(presetSelect.options).some(o => o.value === "evolve-built")) { const shown = new Option("Evolve habitat (from the Evolve brain test)", "evolve-built"); shown.disabled = true; presetSelect.add(shown); } presetSelect.value = "evolve-built";
+  useEvolveSource();
+  message(`Evolve ${kind} habitat, seed ${seed}, clutter ${clutter.toFixed(1)}, ${sc.goals.length} flag${sc.goals.length > 1 ? "s" : ""}. Run the simulation to watch the Evolve brain.`);
+}
+/** The lean ESP32-CAM robot: 104-degree camera (as Evolve breeds for), sonar on, SW-420 collision sensor on GPIO33. */
+function setUpLeanRobot(): void {
+  if (physics.config.vibration?.enabled && (wiring.vibration ?? -1) >= 0) el("vibration-connect").click(); // the SW-420 gives GPIO33 to the bumper
+  wiring = { ...wiring, bumper: 33, vibration: -1 };
+  physics.config = { ...physics.config, cameraFov: 104, cameraEnabled: true, sonarEnabled: true };
+  scene.rebuildRobot(physics.config); pinoutDiagram.update(wiring, physics.config); fillHardware(); saveLocal(); telemetry();
+  pilotKit = "lean"; el<HTMLSelectElement>("pilot-kit").value = "lean"; pilot = null;
+  message("Lean robot: OV2640 at 104 degrees (a wide-angle module; the stock lens is about 66), 160 x 120 frames, L298N on GPIO12-15, HC-SR04 on GPIO2/4, front bumper switch on GPIO33 (status-LED pad). Pinout & wires shows the wiring.");
+}
+/** A trial handed over from the Evolve page (its Watch panel): brain, habitat, robot and captain. */
+async function applyEvolveHandoff(): Promise<void> {
+  if (!new URLSearchParams(location.search).has("evolve")) return;
+  let raw: string | null = null; try { raw = localStorage.getItem("flykart-evolve-handoff"); } catch { /* storage blocked */ }
+  if (!raw) { message("No Evolve trial was handed over (open it from the Evolve page's Watch panel).", true); return; }
+  const h = JSON.parse(raw) as { brain: string; scenario: ScenarioSpec; kit: PilotKitName; captain: PilotCaptain };
+  installBrain(h.brain);
+  if (h.kit === "lean") setUpLeanRobot();
+  pilotKit = PILOT_KITS[h.kit] ? h.kit : "lean"; pilotCaptain = ["map", "heuristic", "none"].includes(h.captain) ? h.captain : "map";
+  el<HTMLSelectElement>("pilot-kit").value = pilotKit; el<HTMLSelectElement>("pilot-captain").value = pilotCaptain; pilot = null;
+  buildEvolveScenario({ ...h.scenario, goals: Math.max(1, Math.min(3, h.scenario.goals)) });
+  brainName = "Evolve brain (handed over from the Evolve page)"; setText("brain-name", brainName);
+}
 function manualDemands(): [number,number] {const forward=+(keys.has("w")||keys.has("ArrowUp"))-+(keys.has("s")||keys.has("ArrowDown")),steer=+(keys.has("d")||keys.has("ArrowRight"))-+(keys.has("a")||keys.has("ArrowLeft"));return [clamp(forward*.65+steer*.5,-1,1)*255,clamp(forward*.65-steer*.5,-1,1)*255];}
 function tick(): void {
   if(trialJudge.judge.disqualified&&!training&&!researchMode&&!taskPanel?.active&&!calibrationPanel?.active&&appliedProgram!=="sequence"){setRunning(false,"Zero chill · reset before another simulated run");return;}
@@ -577,7 +694,7 @@ function tick(): void {
   if (controller) {
     if (brainDomain === "world") worldDomain.sensors(estimates, [cue.bearing, cue.strength], neuralBody(), sensors); else sensorsFromEstimates(estimates, neuralBody(), sensors);
     if (controller.inputCount > 17) { sensors[17] = sonar.closeness; sensors[18] = +sonar.reading.echo; }
-    action = swarm?swarm.step(controller,sensors,neuralBody(),[cue.bearing,cue.strength],brainDomain):controller.step(sensors);
+    action = value("drive-mode")==="evolve"&&brainDomain==="world"?pilotStep():swarm?swarm.step(controller,sensors,neuralBody(),[cue.bearing,cue.strength],brainDomain):controller.step(sensors);
   }
   const mode = value("drive-mode");
   const inheritedAction={...action};
@@ -721,6 +838,7 @@ function renderMap(): void {
   ctx.fillStyle = "#8fa6a7"; ctx.font = "9px system-ui"; ctx.fillText(memory.mapPoseSource==="estimated"?"COMMAND ESTIMATE / 1 m GRID":"SIMULATED MOTION / 1 m GRID", 9, 14);
 }
 function telemetry(): void {
+  if(document.getElementById("pilot-status"))setText("pilot-status",value("drive-mode")!=="evolve"?"Not driving: choose Evolve brain as the motor request source.":!lastPilot?"Waiting for the first tick.":`${PILOT_KITS[pilotKit].title.split(":")[0]} · captain ${pilotCaptain} · flag ${lastPilot.flag.visible?`seen, bearing ${(lastPilot.flag.bearing*180).toFixed(0)}°, size ${lastPilot.flag.size.toFixed(2)}`:"not in view"} · ${lastPilot.goal?`heading for (${lastPilot.goal.x.toFixed(2)}, ${lastPilot.goal.z.toFixed(2)}) m`:"no captain goal"}${lastPilot.stuck?" · believes it is stuck":""} · flags ${objectiveRun.collected.size}/${mission.goals.length}`);
   lowerWorkbench?.refresh();
   targetLab?.update(guardReason);
   if(document.getElementById('timing-rows')){const reports=[...sensorTiming.report(simTime),...hardwarePanel.timingReport()];el('timing-rows').replaceChildren(...reports.map(r=>{const tr=document.createElement('tr');for(const value of [r.channel,r.hz.toFixed(1)+' Hz',r.ageMs.toFixed(0)+' ms',r.p95GapMs.toFixed(0)+' ms',r.missing+'/'+r.samples])tr.append(Object.assign(document.createElement('td'),{textContent:String(value)}));return tr;}));setText('timing-cost',`Sim camera + perception: ${captureCost.toFixed(1)} ms / delivered frame. Ages and gaps use separate simulation and host clocks; no assumed device/host clock synchronization.`);}
@@ -736,7 +854,7 @@ function telemetry(): void {
   setText("brain-stats", `Steer ${action.steer.toFixed(2)} · Drive ${action.throttle.toFixed(2)} · Brake ${action.brake.toFixed(2)} · Reverse ${(action.reverse ?? 0).toFixed(2)}`);
   setText("motor-routing", `${adapterConfig.leftSource} → LEFT front + rear  ${Math.round(requests.left)}\n${adapterConfig.rightSource} → RIGHT front + rear  ${Math.round(requests.right)}\n${adapterConfig.steering.toUpperCase()} · software leg adapters · ±${adapterConfig.maxPWM} PWM`);
   for (const key of ["steer", "throttle", "reverse", "brake"] as const) { el<HTMLMeterElement>(`output-${key}`).value = action[key] ?? 0; setText(`output-value-${key}`, (action[key] ?? 0).toFixed(2)); }
-  setText("motor-note", !["fly","reward"].includes(value("drive-mode")) ? "Fly outputs are observed; this preset uses its own motor requests." : !running ? "Simulation paused. Run or Step to execute the fly and sketch." : Math.max(...actualPWM.map(Math.abs)) < physics.config.deadband ? "Motor PWM below start threshold. Inspect drive/brake outputs or try the drive-check preset." : value("drive-mode")==="reward" ? "Fly + sugar memory requests pass through your sketch; paired wheels share each driver channel." : "Fly requests pass through your sketch; paired wheels share each driver channel.");
+  setText("motor-note", !["fly","reward","evolve"].includes(value("drive-mode")) ? "Fly outputs are observed; this preset uses its own motor requests." : !running ? "Simulation paused. Run or Step to execute the fly and sketch." : Math.max(...actualPWM.map(Math.abs)) < physics.config.deadband ? "Motor PWM below start threshold. Inspect drive/brake outputs or try the drive-check preset." : value("drive-mode")==="reward" ? "Fly + sugar memory requests pass through your sketch; paired wheels share each driver channel." : "Fly requests pass through your sketch; paired wheels share each driver channel.");
   setText("check-cycles", `${driveCheck.cycles} CYCLES`);
   setText("check-phase", appliedProgram === "sequence" ? (CHECK_PHASES[phaseIndex]?.title ?? "Ready · press Run") : "Drive check inactive · choose preset 01");
   const progress = el("check-progress"); if (!progress.children.length) progress.innerHTML = CHECK_PHASES.map(p => `<i title="${p.title}"></i>`).join("");
@@ -839,6 +957,7 @@ function wireEvents(): void {
     physics.config=nextConfig;wiring=nextWiring;adapterConfig=nextAdapter;firmware=nextFirmware;el<HTMLTextAreaElement>("sketch").value=nextSource;sketchEditor.refresh();setRunning(false);hardwareChanged();el<HTMLDialogElement>("hardware").close();message("Components applied; changed GPIO constants synchronized with the code. Recompile the bridge before changing real wires.");
   }));
   button("apply-code", () => applyCode(value("sketch"))); button("default-code", () => chooseProgram("fly")); button("reflex-code", () => chooseProgram("avoid"));
+  setupEvolvePanel();
   el("drive-mode").addEventListener("change", () => { hardwarePanel.stop();if(training)endTraining("Motor request source changed; training stopped.");log("system", `Motor request source: ${value("drive-mode")}`); saveLocal(); });
   el("sketch").addEventListener("input", () => codeMessage("Unapplied changes · click Apply & restart code"));
   el("sketch").addEventListener("keydown", event => { if (event instanceof KeyboardEvent && event.key === "Tab") { event.preventDefault(); const editor = el<HTMLTextAreaElement>("sketch"); editor.setRangeText("  ", editor.selectionStart, editor.selectionEnd, "end"); editor.dispatchEvent(new Event("input")); } });
@@ -996,7 +1115,7 @@ async function main(): Promise<void> {
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
-  try { await loadBundled();if(restoredController&&restoredEyes){raceRecipe=restoredRecipe;brainProvenance=restoredProvenance;controller=restoredController;perceiver=restoredEyes;brainDomain=restoredDomain;brainName=restoredName;brainFitness=restoredFitness;brainGeneration=restoredGeneration;estimates=new Float32Array(perceiver.estimateCount);sensors=new Array(controller.inputCount).fill(0);setText("brain-name",brainName);setText("adapter",`${brainDomain.toUpperCase()} INPUTS`);rebuildSwarm();}trialSettings=restoredTrialSettings;trialJudge=new RobotTrialJudge(trialSettings,physics.pose);fillTrialJudge();loadJourney(restoredJourney);updateRecipeNote();el<HTMLSelectElement>("drive-mode").value=restoredDriveMode;taskPanel.sync();saveLocal(); message("Ready. Start with Clear floor & run drive check, or choose a controller preset. Edit and Apply its code to change the machine."); }
+  try { await loadBundled();if(restoredController&&restoredEyes){raceRecipe=restoredRecipe;brainProvenance=restoredProvenance;controller=restoredController;perceiver=restoredEyes;brainDomain=restoredDomain;brainName=restoredName;brainFitness=restoredFitness;brainGeneration=restoredGeneration;estimates=new Float32Array(perceiver.estimateCount);sensors=new Array(controller.inputCount).fill(0);setText("brain-name",brainName);setText("adapter",`${brainDomain.toUpperCase()} INPUTS`);rebuildSwarm();}trialSettings=restoredTrialSettings;trialJudge=new RobotTrialJudge(trialSettings,physics.pose);fillTrialJudge();loadJourney(restoredJourney);updateRecipeNote();el<HTMLSelectElement>("drive-mode").value=restoredDriveMode;taskPanel.sync();saveLocal(); message("Ready. Start with Clear floor & run drive check, or choose a controller preset. Edit and Apply its code to change the machine.");await applyEvolveHandoff(); }
   catch (error) { message(`Bundled brain unavailable: ${error instanceof Error ? error.message : error}. Manual and sketch control still work.`, true); }
 }
 void main().catch(error => { message(`Could not start the 3D habitat: ${error instanceof Error ? error.message : error}`, true); });

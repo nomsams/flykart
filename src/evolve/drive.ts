@@ -14,8 +14,9 @@ import { gaussian, mulberry32 } from "../vision/rng";
 import { ROBOT_PROFILE, MOUNT } from "../vision/robot";
 import { assembleInputs } from "../vision/inputs";
 import { worldDomain, WorldEpisode } from "../vision/world/worldDomain";
-import { SECTORS, SURFACE_VALUE, surfaceAt } from "../vision/world/world";
+import { KART_RADIUS, SECTORS, SURFACE_VALUE, surfaceAt } from "../vision/world/world";
 import { SearchJudge, validateSearchJudge } from "../vision/world/search-judge";
+import { DEFAULT_SENSE_MEMORY, SenseMemory, type SenseMemoryOptions } from "./sense-memory";
 import { SolidIndex } from "./solid-index";
 import type { Reality } from "./reality";
 import type { Scenario } from "./scenario";
@@ -42,12 +43,22 @@ export type EpisodeOptions = {
   stallCutoffSeconds?: number;
   /** Keep every (inputs, action) pair of the trial, for lifetime learning from a successful run. */
   record?: boolean;
+  /** Short-term memory in front of the brain (see sense-memory.ts): true for the defaults, or the settings; absent means the raw senses. */
+  memory?: boolean | SenseMemoryOptions | SenseMemory;
+  /** Called every tick with the controller's inputs and the true speed (px/s): for experiments that check a sensing estimate against the truth. */
+  /** Driver school: the mission inputs come from the true position of the nearest flag (a captain who always knows where to go, a little off), whatever the camera shows. */
+  guided?: boolean;
+  onTick?: (sensors: number[], trueSpeed: number) => void;
+  /** Experiments only: called before the controller decides, with the true state (pose, flags left, the flag the camera shows). Never an input. */
+  observe?: (truth: { tick: number; x: number; y: number; heading: number; speed: number; goals: readonly { x: number; y: number }[]; seen: { x: number; y: number } | null; index: SolidIndex; world: import("../vision/world/world").WorldDef }) => void;
 };
 
 export type EpisodeResult = {
   goals: number; goalTarget: number; ticks: number; maxTicks: number; goalTicks: number[];
   crashed: boolean; crashReason?: string; collisions: number; pain: number;
   judgePenalty: number; cells: number; loopSeconds: number; jitterSeconds: number; blindReverseSeconds: number;
+  /** Why the trial ended: all flags found, a crash, the time limit, ten seconds without moving, eight pinned, or the judge giving up on a run that finds nothing new. */
+  endedBy?: "goals" | "crash" | "timeout" | "idle" | "pinned" | "stall";
   reverseTicks: number; idleTicks: number; path: number; net: number; turn: number; meanSpeed: number;
   firstSeenTick: number | null; visibleTicks: number; bestSize: number;
   /** Overseer: ticks spent moving within `WALL_GAP` of a wall or furniture (away from any flag it is approaching). */
@@ -70,6 +81,8 @@ const NO_CUE: FlagCue = { visible: false, bearing: 0, size: 0, pixels: 0, forwar
  * Driving with less than WALL_GAP of free space beside the body is "very close to the walls".
  * Being pinned means touching something (less than PIN_NEAR of free space) without leaving a PIN_ESCAPE disc.
  */
+/** Bearing error of a guide, in radians (about 4 degrees): the captain's dead reckoning is not exact. */
+const GUIDE_SIGMA = 0.07;
 export const WALL_GAP = 6, PIN_NEAR = 4, PIN_ESCAPE = 14, PIN_GRACE_SECONDS = 1.5, PIN_RAMP_SECONDS = 6, PIN_GIVE_UP_SECONDS = 8;
 /** Pain units for a pin of `seconds`: nothing inside the grace period, then growing with the square of how long it stays (capped). */
 export function pinCost(seconds: number): number {
@@ -81,7 +94,8 @@ export function pinCost(seconds: number): number {
 const DEAD_ECHO = { range: 400 / 1.1, echo: false, strength: 0, validityOnly: true };
 
 /** What a flag at (gx, gy) looks like from the camera: bearing and apparent size, or nothing. */
-export function flagCue(index: SolidIndex, x: number, y: number, heading: number, gx: number, gy: number, flagGain: number, bearingSigmaPx: number, random: () => number): FlagCue {
+export function flagCue(index: SolidIndex, x: number, y: number, heading: number, gx: number, gy: number, flagGain: number, bearingSigmaPx: number, random: () => number, lift = 0, seeThrough = false, detectScale = 1): FlagCue {
+  const z0 = PENNANT.z0 + lift, z1 = PENNANT.z1 + lift;
   const lx = x + Math.cos(heading) * MOUNT.forward, ly = y + Math.sin(heading) * MOUNT.forward;
   const dx = gx - lx, dy = gy - ly;
   const forward = dx * Math.cos(heading) + dy * Math.sin(heading), right = -dx * Math.sin(heading) + dy * Math.cos(heading);
@@ -92,17 +106,20 @@ export function flagCue(index: SolidIndex, x: number, y: number, heading: number
   // which is why a flag disappears when the robot gets close.
   const pitch = ROBOT_PROFILE.worldCamera.pitch, cosP = Math.cos(pitch), sinP = Math.sin(pitch), h = MOUNT.height;
   const rowOf = (z: number): number => CAMERA.height / 2 + (FOCAL * ((h - z) * cosP - forward * sinP)) / (forward * cosP + (h - z) * sinP);
-  const rows = Math.max(0, Math.min(CAMERA.height, rowOf(PENNANT.z0)) - Math.max(0, rowOf(PENNANT.z1)));
+  const rows = Math.max(0, Math.min(CAMERA.height, rowOf(z0)) - Math.max(0, rowOf(z1)));
   // Measured against the real renderer (calibration test): detected pixels are about 0.75 of the geometric area, and a
   // blob of 1-3 pixels is found only some of the time as it falls across the pixel grid.
   const pixelsFloat = ((FOCAL * PENNANT.width) / forward) * rows * 0.75 * flagGain;
-  const found = clamp((pixelsFloat - 1) / 2, 0, 1);
+  // A flag detector run on a frame `detectScale` times wider and taller (the clearance network keeps its 48 x 24) sees
+  // detectScale^2 times the pixels, so it finds the flag from detectScale times as far. The size it reports stays on the
+  // 48 x 24 scale, so a brain reads "small and far" as it always has.
+  const found = clamp((pixelsFloat * detectScale * detectScale - 1) / 2, 0, 1);
   if (found <= 0 || random() >= found) return NO_CUE;
-  const pixels = Math.max(FLAG_MIN_PIXELS, Math.round(pixelsFloat));
+  const pixels = detectScale > 1 ? Math.max(0.25, pixelsFloat) : Math.max(FLAG_MIN_PIXELS, Math.round(pixelsFloat));
   // Sight line to the middle of the pennant, from the lens.
-  if (!index.lineOfSight(lx, ly, MOUNT.height, gx, gy, (PENNANT.z0 + PENNANT.z1) / 2)) return NO_CUE;
-  const u = clamp(column + gaussian(random) * bearingSigmaPx, 0.5, CAMERA.width - 0.5);
-  const normalised = ((Math.floor(u) + 0.5 - 0.5) / (CAMERA.width - 1)) * 2 - 1;
+  if (!seeThrough && !index.lineOfSight(lx, ly, MOUNT.height, gx, gy, (z0 + z1) / 2)) return NO_CUE;
+  const u = clamp(column + (gaussian(random) * bearingSigmaPx) / detectScale, 0.5, CAMERA.width - 0.5);
+  const normalised = ((Math.floor(u * detectScale) / detectScale + 0.5 / detectScale - 0.5) / (CAMERA.width - 1)) * 2 - 1;
   const bearing = Math.atan(normalised * Math.tan(CAMERA.hfov / 2)) / Math.PI;
   const size = Math.min(1, Math.sqrt(pixels / (CAMERA.width * CAMERA.height)) * 4);
   return { visible: true, bearing, size, pixels, forward };
@@ -126,7 +143,10 @@ export function runEpisode(brain: SpikingNetwork, scenario: Scenario, reality: R
   judge.reset(kart.x, kart.y);
   const corruptor = new EstimateCorruptor(perFrame(reality.noise, reality.camEvery), random, worldDomain.noiseScale);
   const truth = new Array(SECTORS + 1).fill(0), estimates = new Array(SECTORS + 1).fill(0), sensors = new Array(brain.inputCount).fill(0);
-  let cue: FlagCue = NO_CUE;
+  let cue: FlagCue = NO_CUE, cueGoal: { x: number; y: number } | null = null;
+  const memory = options.memory instanceof SenseMemory ? options.memory : options.memory ? new SenseMemory(options.memory === true ? DEFAULT_SENSE_MEMORY : options.memory) : null;
+  memory?.reset();
+  const conditioned = new Array(SECTORS + 1).fill(0), seenFlag = [0, 0];
   brain.reset();
   const result: EpisodeResult = {
     goals: 0, goalTarget: scenario.goals.length, ticks: 0, maxTicks, goalTicks: [], crashed: false, collisions: 0, pain: 0, judgePenalty: 0, cells: 0,
@@ -135,7 +155,8 @@ export function runEpisode(brain: SpikingNetwork, scenario: Scenario, reality: R
   };
   if (options.trace) { result.trace = []; result.goalsAt = scenario.goals.map((g) => ({ ...g })); }
   const traceEvery = options.traceEvery ?? 3, stallCutoff = options.stallCutoffSeconds ?? 25;
-  const start = { x: kart.x, y: kart.y };
+  const start = { x: kart.x, y: kart.y }, startHeading = kart.heading;
+  let gyroDrift = 0;
   let goalsBefore = 0, speedSum = 0, previousHeading = kart.heading, idleRun = 0;
   // Pinned streak: ticks since the kart first touched something at `anchor`, and how long it has been clear of it.
   let pinTicks = 0, pinFree = 0, anchorX = 0, anchorY = 0;
@@ -145,6 +166,7 @@ export function runEpisode(brain: SpikingNetwork, scenario: Scenario, reality: R
     if (escaped && seconds >= 1) result.recoveries += 1;
     pinTicks = 0; pinFree = 0;
   };
+  let endedBy: EpisodeResult["endedBy"];
   while (!episode.done) {
     const tick = sim.status.ticks;
     // The camera delivers a frame every `camEvery` ticks; between frames the controller holds the last estimate.
@@ -154,22 +176,38 @@ export function runEpisode(brain: SpikingNetwork, scenario: Scenario, reality: R
       truth[SECTORS] = SURFACE_VALUE[surfaceAt(sim.world, kart.x + Math.cos(kart.heading) * 28, kart.y + Math.sin(kart.heading) * 28)];
       corruptor.apply(truth, estimates);
       // The nearest flag still on the field that the camera can see.
-      cue = NO_CUE;
+      cue = NO_CUE; cueGoal = null;
       for (const g of sim.goals) {
-        const c = flagCue(index, kart.x, kart.y, kart.heading, g.x, g.y, reality.flagGain, reality.bearingSigmaPx, random);
-        if (c.visible && (!cue.visible || c.forward < cue.forward)) cue = c;
+        const c = flagCue(index, kart.x, kart.y, kart.heading, g.x, g.y, reality.flagGain, reality.bearingSigmaPx, random, reality.flagLift ?? 0, reality.flagSeeThrough ?? false, reality.flagDetectScale ?? 1);
+        if (c.visible && (!cue.visible || c.forward < cue.forward)) { cue = c; cueGoal = g; }
       }
-      if (cue.visible && random() < reality.flagMiss) cue = NO_CUE;
+      if (cue.visible && random() < reality.flagMiss) { cue = NO_CUE; cueGoal = null; }
     }
     if (cue.visible) { result.visibleTicks += 1; result.bestSize = Math.max(result.bestSize, cue.size); if (result.firstSeenTick === null) result.firstSeenTick = tick; }
     const silent = reality.faults.sonarOut.some(([from, length]) => tick >= from && tick < from + length);
-    assembleInputs(worldDomain, estimates, [cue.visible ? cue.bearing : 0, cue.visible ? cue.size : 0], episode.proprioception(), silent ? DEAD_ECHO : episode.sonar(), brain.inputCount, sensors);
-    const action = brain.step(sensors);
-    if (options.record) (result.samples ??= []).push({ input: sensors.slice(), action: { steer: action.steer, throttle: action.throttle, brake: action.brake, reverse: action.reverse ?? 0 } });
+    const sensed = episode.proprioception();
+    // An optical-flow sensor measures speed over the floor, with a little noise; a gyro measures the turn since the start.
+    const body = reality.flowNoise ? { ...sensed, speed: sensed.speed * (1 + gaussian(random) * reality.flowNoise) } : sensed;
+    if (memory && reality.gyroDrift !== undefined) { gyroDrift += gaussian(random) * reality.gyroDrift; memory.gyro(Math.atan2(Math.sin(kart.heading - startHeading), Math.cos(kart.heading - startHeading)) + gyroDrift); }
+    const mission = [cue.visible ? cue.bearing : 0, cue.visible ? cue.size : 0];
+    if (options.guided && sim.goals.length > 0) {
+      let near = sim.goals[0], nd = Infinity;
+      for (const g of sim.goals) { const d = Math.hypot(g.x - kart.x, g.y - kart.y); if (d < nd) { nd = d; near = g; } }
+      const off = Math.atan2(near.y - kart.y, near.x - kart.x) - kart.heading + gaussian(random) * GUIDE_SIGMA;
+      mission[0] = clamp(Math.atan2(Math.sin(off), Math.cos(off)) / Math.PI, -1, 1); mission[1] = clamp(21 / Math.max(1, nd), 0.12, 1);
+    }
+    if (memory) { memory.condition(estimates, mission, body.speed * 90, body.lastSteer, conditioned, seenFlag, reality.speedFeedback === "measured"); mission[0] = seenFlag[0]; mission[1] = seenFlag[1]; }
+    assembleInputs(worldDomain, memory ? conditioned : estimates, mission, memory?.stuck ? { ...body, speed: 0 } : body, silent ? DEAD_ECHO : episode.sonar(), brain.inputCount, sensors);
+    options.observe?.({ tick, x: kart.x, y: kart.y, heading: kart.heading, speed: kart.speed, goals: sim.goals, seen: cue.visible ? cueGoal : null, index, world: sim.world });
+    const decided = brain.step(sensors);
+    // The brain's own decision is what is recorded for learning; the reflex may overrule it when the robot is pinned.
+    if (options.record) (result.samples ??= []).push({ input: sensors.slice(), action: { steer: decided.steer, throttle: decided.throttle, brake: decided.brake, reverse: decided.reverse ?? 0 } });
+    const action = memory ? memory.reflex(decided, sensors, reality.plant.deadband) : decided;
     const x0 = kart.x, y0 = kart.y;
     episode.step(action);
     const goalsNow = sim.status.goals;
-    if (goalsNow > goalsBefore) { for (let g = goalsBefore; g < goalsNow; g += 1) result.goalTicks.push(sim.status.ticks); goalsBefore = goalsNow; cue = NO_CUE; }
+    if (goalsNow > goalsBefore) { for (let g = goalsBefore; g < goalsNow; g += 1) result.goalTicks.push(sim.status.ticks); goalsBefore = goalsNow; cue = NO_CUE; cueGoal = null; memory?.flagReached(); }
+    options.onTick?.(sensors, kart.speed);
     const moved = Math.hypot(kart.x - x0, kart.y - y0);
     result.path += moved; speedSum += Math.abs(kart.speed);
     const dh = Math.atan2(Math.sin(kart.heading - previousHeading), Math.cos(kart.heading - previousHeading)); result.turn += Math.abs(dh); previousHeading = kart.heading;
@@ -178,6 +216,8 @@ export function runEpisode(brain: SpikingNetwork, scenario: Scenario, reality: R
     // Overseer. Free space beside the body decides both questions: is it hugging the wall, and is it stuck against it?
     const gap = index.gap(kart.x, kart.y, 24);
     const touching = gap < PIN_NEAR;
+    // A front bumper switch: pressed when something is right at the nose (not beside the body) while the robot drives forward.
+    if (reality.bumper && memory && action.throttle > (action.reverse ?? 0) && !index.free(kart.x + Math.cos(kart.heading) * (KART_RADIUS + 3), kart.y + Math.sin(kart.heading) * (KART_RADIUS + 3), 3)) memory.bump();
     if (pinTicks > 0 && Math.hypot(kart.x - anchorX, kart.y - anchorY) > PIN_ESCAPE) { endPin(true); }
     if (touching) { if (pinTicks === 0) { anchorX = kart.x; anchorY = kart.y; } pinTicks += 1; pinFree = 0; }
     else if (pinTicks > 0) { pinTicks += 1; pinFree += 1; if (pinFree > 10) endPin(true); }
@@ -194,15 +234,16 @@ export function runEpisode(brain: SpikingNetwork, scenario: Scenario, reality: R
     if (options.trace && sim.status.ticks % traceEvery === 0) result.trace!.push(kart.x, kart.y, kart.heading);
     if (options.inputs && sim.status.ticks === 1) void 0;
     // A robot that has stopped for ten seconds and is not reaching anything is out of the running: end the trial.
-    if (idleRun > 300) break;
+    if (idleRun > 300) { endedBy = "idle"; break; }
     // Pinned for good: it is not going to back out, and the pain it has earned is the lesson.
-    if (pinTicks / 30 >= PIN_GIVE_UP_SECONDS) break;
+    if (pinTicks / 30 >= PIN_GIVE_UP_SECONDS) { endedBy = "pinned"; break; }
     // Likewise one that has covered no new ground and not neared the flag for a long time (circling, rocking): the judge
     // has already charged it, and the rest of the trial would only repeat the same loop.
-    if (stallCutoff > 0 && judge.seconds >= stallCutoff && goalsNow < scenario.goals.length) break;
+    if (stallCutoff > 0 && judge.seconds >= stallCutoff && goalsNow < scenario.goals.length) { endedBy = "stall"; break; }
   }
   if (pinTicks > 0) endPin(false);
   const status = sim.status;
+  result.endedBy = endedBy ?? (status.goals >= scenario.goals.length ? "goals" : status.crashed ? "crash" : "timeout");
   result.ticks = status.ticks; result.goals = status.goals; result.crashed = status.crashed; result.crashReason = status.crashReason;
   result.collisions = status.collisions; result.pain = status.pain;
   result.cells = judge.cells; result.loopSeconds = judge.looping ? judge.seconds : 0; result.jitterSeconds = judge.jitterSeconds; result.blindReverseSeconds = judge.blindReverseSeconds;

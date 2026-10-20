@@ -12,11 +12,15 @@
 // Everything random derives from (run seed, generation, slot), so a saved state resumes bit-for-bit.
 import { SpikingNetwork, type BrainSnapshot } from "../core";
 import { mulberry32, type Random } from "../vision/rng";
-import { projectGenome, projectionDistance } from "./brain-size";
+import { growBrain, projectGenome, projectionDistance } from "./brain-size";
 import { addLayer, constrain, describePlan, singleLayer, validatePlan, type BrainPlan } from "./layers";
 import { GATING, SCREENS, type ScreenKind } from "./screen";
 import { STAGES, aggregate, examBattery, trainingBattery, caseFor, type Aggregate, type CaseOutcome, type CaseSpec, type HardCase } from "./cases";
 import { polish } from "./polish";
+import { DEFAULT_CAPTAIN, type CaptainParams } from "./captain";
+import type { MapCaptainParams } from "./map-captain";
+import { BASE_KIT, validateKit, type RobotKit } from "./reality";
+import { memoryFor } from "./sense-memory";
 import type { RealityRanges } from "./reality";
 import { BASE_OBJECTIVE, EMPHASES, NO_TRAITS, TRAIT_NAMES, objectiveWith, type Traits } from "./objective";
 
@@ -64,15 +68,25 @@ export type EngineConfig = {
   retainShare: number;
   /** Share of every new layer's neurons that are Kenyon-style (sparse, pattern-detecting, quiet) rather than dense; 0 gives the older all-dense layers. */
   kenyonShare: number;
+  /** Every trial gives the brain the short-term memory of sense-memory.ts (a remembered flag, covered ground, a back-out reflex). */
+  senseMemory: boolean;
+  /** The captain (captain.ts) that names a place to go when no flag is in sight, with its settings; null = the brain decides alone. Needs `senseMemory`. */
+  captain: CaptainParams | null;
+  /** Share of current-stage training trials run as driver school: the brain is handed the flag's direction, as a captain would, so it learns to follow a bearing round obstacles from a dense signal. Exams never use it. */
+  guidedShare: number;
+  /** The captain that maps, searches and plans (map-captain.ts) for every stage; null = the heuristic `captain` or none. Stage 8 always has one. */
+  mapCaptain: MapCaptainParams | null;
+  /** What the robot carries (reality.ts): as built, or upgraded with a sharp flag detector, a gyro and an optical-flow sensor. Stage 8 is always upgraded. */
+  kit: RobotKit;
   /** Flaw ranges measured on a real robot (replaces the plausible defaults). */
   realityRanges?: RealityRanges;
 };
 
 export const DEFAULT_CONFIG: EngineConfig = {
-  runSeed: 1, population: 20, parents: 5, elites: 2, battery: 6, examSize: 16, examEvery: 4, tournamentSize: 36,
+  runSeed: 1, population: 20, parents: 5, elites: 2, battery: 6, examSize: 32, examEvery: 4, tournamentSize: 60,
   patience: 5, minGain: 1.5, branchesPerStage: 4, maxGenerationsPerBranch: 150, replayShare: 0.3,
   growBy: 8, maxHidden: 128, mutationRate: 0.1, mutationSize: 0.16, twoPhase: true, lastStage: -1, rayStepDeg: 2, layerPerStage: 8, layerFromStage: 2, protect: 0.25, hardShare: 0.3, pocketShare: 0.15, extraTrials: true, qd: true, polish: true,
-  keepPerStage: 3, maxClimbsPerStage: 40, stageStall: 8, advanceAnyway: false, retainShare: 0.8, kenyonShare: 0.5,
+  keepPerStage: 3, maxClimbsPerStage: 40, stageStall: 8, advanceAnyway: false, retainShare: 0.8, kenyonShare: 0.5, senseMemory: true, captain: DEFAULT_CAPTAIN, guidedShare: 0.25, mapCaptain: null, kit: BASE_KIT,
 };
 
 export type BranchType = "seed" | "kick" | "ancestor" | "crossbreed" | "grow" | "scout";
@@ -186,15 +200,17 @@ export class EvolutionEngine {
     this.state = state;
     // A run saved before the stage gate existed has none of its settings: give it the defaults (without them a resumed run
     // would never reach its climb limit and could climb one stage for ever).
-    for (const key of ["keepPerStage", "maxClimbsPerStage", "stageStall", "advanceAnyway", "retainShare", "kenyonShare"] as const) {
+    for (const key of ["keepPerStage", "maxClimbsPerStage", "stageStall", "advanceAnyway", "retainShare", "kenyonShare", "senseMemory", "guidedShare", "kit"] as const) {
       if (state.config[key] === undefined) (state.config as Record<string, unknown>)[key] = DEFAULT_CONFIG[key];
     }
     // Every trial the engine asks for is stamped with the run's echo-model setting, so exams and tournaments agree with training.
     this.backend = {
       get size() { return backend.size; },
-      evaluate: (brains, cases) => backend.evaluate(brains, state.config.rayStepDeg && state.config.rayStepDeg !== 2 || state.config.realityRanges
-        ? cases.map((c) => ({ ...c, ...(state.config.rayStepDeg && state.config.rayStepDeg !== 2 ? { rayStepDeg: state.config.rayStepDeg } : {}), ...(state.config.realityRanges ? { realityRanges: state.config.realityRanges } : {}) }))
-        : cases),
+      evaluate: (brains, cases) => backend.evaluate(brains, cases.map((c) => ({
+        ...c, ...(state.config.rayStepDeg && state.config.rayStepDeg !== 2 ? { rayStepDeg: state.config.rayStepDeg } : {}),
+        ...(state.config.realityRanges ? { realityRanges: state.config.realityRanges } : {}), ...(state.config.senseMemory ? { senseMemory: memoryFor(true, state.config.captain, state.config.mapCaptain) } : {}),
+        ...(state.config.kit && (state.config.kit.flagDetector > 1 || state.config.kit.gyro || state.config.kit.flow) ? { kit: validateKit(state.config.kit) } : {}),
+      }))),
       close: () => backend.close?.(),
     };
   }
@@ -219,6 +235,15 @@ export class EvolutionEngine {
   on(listener: (e: EngineEvent) => void): () => void { this.listeners.push(listener); return () => { this.listeners = this.listeners.filter((l) => l !== listener); }; }
   private emit(e: EngineEvent): void { for (const l of this.listeners) l(e); }
   private log(text: string): void { this.emit({ type: "log", text }); }
+
+  /** Share of flags the scripted explorer finds on each stage (from public/evolve-baselines.json): the yardstick the log holds winners against. */
+  private reference: number[] | null = null;
+  setReference(shares: number[] | null): void { this.reference = shares; }
+  /** " · explorer 60% (+8)" for a stage result, or nothing when no reference is loaded. */
+  private against(stage: number, reach: number): string {
+    const ref = this.reference?.[stage];
+    return ref === undefined ? "" : ` · scripted explorer ${(ref * 100).toFixed(0)}% (${reach >= ref ? "+" : ""}${((reach - ref) * 100).toFixed(0)})`;
+  }
 
   get config(): EngineConfig { return this.state.config; }
   get lastStage(): number { return this.config.lastStage >= 0 ? Math.min(STAGES.length - 1, this.config.lastStage) : STAGES.length - 1; }
@@ -253,9 +278,7 @@ export class EvolutionEngine {
     };
     // Gene flow comes from other local maxima of this stage (different lineages, same size), used when the pool has become a family.
     const wanted = pool[0]?.brain.hiddenCount ?? 0;
-    const donors: { id: string; brain: BrainSnapshot }[] = s.archive.filter((m) => m.stage === s.stage && m.brain.hiddenCount === wanted);
-    // Plus the best brains of other behaviour cells: parents that behave differently from the leader.
-    for (const cell of Object.values(s.qd ?? {})) if (cell.brain.hiddenCount === wanted && !pool.some((p) => p.id === cell.id)) donors.push({ id: `cell:${cell.id}`, brain: cell.brain });
+    const donors = this.geneDonors(wanted, pool, gen);
     const out: Individual[] = [];
     const plan = this.plan(pool[0]?.brain.hiddenCount ?? 48);
     const elites = pool.slice(0, c.elites);
@@ -311,6 +334,27 @@ export class EvolutionEngine {
     return out;
   }
 
+  /**
+   * Brains that may be crossed into the pool as outsiders: other local maxima of this stage, the best brain of each other
+   * behaviour cell, and, new, the winners of the two most recent earlier stages (grown with inert neurons to this size, never
+   * shrunk). A cross between winners of different stages was tried on the first run's winners: on average the children were no
+   * better than their parents (44 % against 47 % of flags over stages 1-5), crossing in the stage-1 winner hurt, and the best
+   * child (stage 4 x stage 5, 58 % against 51 %) is within the noise of picking the best of four. So these are a few extra
+   * candidates that the usual trials accept or reject, not a path the run depends on.
+   */
+  private geneDonors(wanted: number, pool: Individual[], gen: number): { id: string; brain: BrainSnapshot }[] {
+    const s = this.state;
+    const donors: { id: string; brain: BrainSnapshot }[] = s.archive.filter((m) => m.stage === s.stage && m.brain.hiddenCount === wanted);
+    // Plus the best brains of other behaviour cells: parents that behave differently from the leader.
+    for (const cell of Object.values(s.qd ?? {})) if (cell.brain.hiddenCount === wanted && !pool.some((p) => p.id === cell.id)) donors.push({ id: `cell:${cell.id}`, brain: cell.brain });
+    for (const result of s.stageResults.slice(-2)) {
+      const m = s.archive.find((a) => a.id === result.winner);
+      if (!m || m.stage >= s.stage || m.hidden > wanted || donors.some((d) => d.id === m.id)) continue;
+      donors.push({ id: m.id, brain: m.hidden === wanted ? m.brain : growBrain(m.brain, wanted - m.hidden, hashSeed(s.config.runSeed, gen, 77)) });
+    }
+    return donors;
+  }
+
   /** Evaluate a population on this generation's battery, two-phase if configured. Mutates the individuals. */
   private async score(population: Individual[], cases: CaseSpec[]): Promise<{ sums: CaseOutcome[][]; extra: number }> {
     const s = this.state, backend = this.backend;
@@ -350,7 +394,7 @@ export class EvolutionEngine {
         const se = Math.sqrt(diff.reduce((a, v) => a + (v - md) ** 2, 0) / Math.max(1, diff.length - 1) / diff.length);
         if (Math.abs(md) < se) {
           const plan = this.replayPlan();
-          const more = trainingBattery(s.stage, s.generation + 500_000, s.config.runSeed, Math.max(2, Math.ceil(cases.length / 2)), objectiveWith(s.emphasis), plan.share, { hard: s.hard, hardShare: s.config.hardShare, pocketShare: s.config.pocketShare, replayWeights: plan.weights });
+          const more = trainingBattery(s.stage, s.generation + 500_000, s.config.runSeed, Math.max(2, Math.ceil(cases.length / 2)), objectiveWith(s.emphasis), plan.share, { hard: s.hard, hardShare: s.config.hardShare, pocketShare: s.config.pocketShare, guidedShare: s.config.guidedShare, replayWeights: plan.weights });
           const picks = ranked.slice(0, 3).map((e) => e.i);
           const extraOut = await backend.evaluate(picks.map((i) => population[i].brain), more);
           s.counters.episodes += picks.length * more.length; extra = picks.length * more.length;
@@ -417,7 +461,7 @@ export class EvolutionEngine {
     const candidates = unscored ? (s.population.length < Math.ceil(c.population / 2) ? this.seedPopulation() : s.population) : this.breed();
     s.generation += 1; s.stageGeneration += 1; s.branchGeneration += 1;
     const plan = this.replayPlan();
-    const cases = trainingBattery(s.stage, s.generation, c.runSeed, c.battery, objectiveWith(s.emphasis), plan.share, { hard: s.hard, hardShare: c.hardShare, pocketShare: c.pocketShare, replayWeights: plan.weights });
+    const cases = trainingBattery(s.stage, s.generation, c.runSeed, c.battery, objectiveWith(s.emphasis), plan.share, { hard: s.hard, hardShare: c.hardShare, pocketShare: c.pocketShare, guidedShare: c.guidedShare, replayWeights: plan.weights });
     const scored = await this.score(candidates, cases);
     if (c.hardShare > 0) this.mineHard(candidates, cases, scored.sums);
     this.qdUpdate(candidates);
@@ -504,8 +548,9 @@ export class EvolutionEngine {
     if (lastLeader && !finalists.includes(lastLeader)) finalists.push(lastLeader);
     // Lifetime learning: the best of the climb, polished on its own successful trials, stands against the unpolished brains.
     let polishedAt = -1;
-    if (c.polish && finalists.length) {
-      const top = finalists[0], p = polish(top.brain, { stage: s.stage, seed: s.counters.maxima, plan: this.plan(top.brain.hiddenCount) });
+    // Polishing learns from successful search trials; driver school and lives have their own measure, so they are not polished.
+    if (c.polish && finalists.length && (STAGES[s.stage].kind ?? "search") === "search") {
+      const top = finalists[0], p = polish(top.brain, { stage: s.stage, seed: s.counters.maxima, plan: this.plan(top.brain.hiddenCount), memory: memoryFor(c.senseMemory, c.captain, c.mapCaptain) });
       if (p) { finalists.push({ ...top, brain: p.brain, id: `${top.id}+polish` }); polishedAt = finalists.length - 1; }
     }
     const confirmCases = examBattery(s.stage, c.examSize * 2, 5000 + s.counters.maxima);
@@ -522,7 +567,7 @@ export class EvolutionEngine {
     };
     s.counters.maxima += 1; s.archive.push(max); s.branchesThisStage += 1;
     this.emit({ type: "localMax", max });
-    this.log(`Local maximum ${max.id} · stage ${s.stage + 1} · ${max.branchType}/${max.emphasis} · exam ${max.exam.score.toFixed(1)} ± ${max.exam.se.toFixed(1)} · flags ${(max.exam.reach * 100).toFixed(0)}% · ${max.hidden} neurons`);
+    this.log(`Local maximum ${max.id} · stage ${s.stage + 1} · ${max.branchType}/${max.emphasis} · exam ${max.exam.score.toFixed(1)} ± ${max.exam.se.toFixed(1)} · flags ${(max.exam.reach * 100).toFixed(0)}%${this.against(s.stage, max.exam.reach)} · ${max.hidden} neurons`);
     const stageMaxima = s.archive.filter((m) => m.stage === s.stage);
     const budget = c.branchesPerStage + s.extraBranches;
     if (s.branchesThisStage >= budget) await this.holdTournament();
@@ -610,13 +655,13 @@ export class EvolutionEngine {
     // Current stage: fresh seeds (tag 1). Earlier stages: a retention check on their own exam trials.
     const current = examBattery(s.stage, c.tournamentSize, 1000 + s.counters.tournaments);
     const earlier: CaseSpec[] = [];
-    for (let st = 0; st < s.stage; st += 1) earlier.push(...examBattery(st, Math.max(8, Math.round(c.tournamentSize / 6)), 2));
+    for (let st = 0; st < s.stage; st += 1) earlier.push(...examBattery(st, Math.max(16, Math.round(c.tournamentSize / 6)), 2));
     const brains = entries.map((e) => e.brain);
     const [now, before] = await Promise.all([this.backend.evaluate(brains, current), earlier.length ? this.backend.evaluate(brains, earlier) : Promise.resolve(entries.map(() => [] as CaseOutcome[]))]);
     s.counters.episodes += brains.length * (current.length + earlier.length);
     const rows = entries.map((e, i) => {
       const a = aggregate(now[i]), b = before[i].length ? aggregate(before[i]) : null;
-      return { entry: e, a, retention: b ? b.reach : 1, retentionScore: b ? b.score : 0, byStage: (b?.perStage ?? {}) as Record<number, { reach: number }> };
+      return { entry: e, a, retention: b ? b.reach : 1, retentionScore: b ? b.score : 0, byStage: (b?.perStage ?? {}) as Record<number, { reach: number; n: number }> };
     });
     // Mixed score: three quarters current stage, one quarter retention of earlier stages (scaled to the same points).
     const mixed = (r: typeof rows[number]): number => (earlier.length ? 0.75 * r.a.score + 0.25 * r.retentionScore : r.a.score);
@@ -627,7 +672,13 @@ export class EvolutionEngine {
     const shortfalls = (r: typeof rows[number]): { stage: number; got: number; target: number }[] => {
       const out: { stage: number; got: number; target: number }[] = [];
       if (!(c.retainShare > 0)) return out;
-      for (let st = 0; st < s.stage; st += 1) { const got = r.byStage[st]?.reach, target = this.retentionTarget(st); if (got !== undefined && got < target) out.push({ stage: st, got, target }); }
+      for (let st = 0; st < s.stage; st += 1) {
+        const got = r.byStage[st]?.reach, n = r.byStage[st]?.n ?? 0, target = this.retentionTarget(st);
+        // A share measured on n trials is only good to about sqrt(p(1-p)/n): a brain that truly keeps exactly what it must
+        // would fail half the time with no allowance. Fail only when clearly below, by more than half a standard error.
+        const allowance = 0.5 * Math.sqrt(Math.max(0.05, target * (1 - target)) / Math.max(1, n));
+        if (got !== undefined && got < target - allowance) out.push({ stage: st, got, target });
+      }
       return out;
     };
     const goal = this.goalFor(s.stage);
@@ -642,7 +693,7 @@ export class EvolutionEngine {
     const retained: Record<number, number> = {};
     for (let st = 0; st < s.stage; st += 1) { const got = winner.byStage[st]?.reach; if (got !== undefined) retained[st] = got; }
     const result: StageResult = { stage: s.stage, winner: winner.entry.id, score: winner.a.score, se: winner.a.se, reach: winner.a.reach, mastered, retained, ranking, generation: s.generation };
-    this.log(`Tournament, stage ${s.stage + 1}: winner ${winner.entry.id} · ${winner.a.score.toFixed(1)} ± ${winner.a.se.toFixed(1)} · flags ${(winner.a.reach * 100).toFixed(0)}% · retention ${(winner.retention * 100).toFixed(0)}%${mastered ? " · MASTERED" : ""}`);
+    this.log(`Tournament, stage ${s.stage + 1}: winner ${winner.entry.id} · ${winner.a.score.toFixed(1)} ± ${winner.a.se.toFixed(1)} · flags ${(winner.a.reach * 100).toFixed(0)}% · retention ${(winner.retention * 100).toFixed(0)}%${this.against(s.stage, winner.a.reach)}${mastered ? " · MASTERED" : ""}`);
     this.tidyArchive();
     const win = { id: winner.entry.id, brain: winner.entry.brain, plan: winner.entry.max?.plan, traits: winner.a.traits, score: winner.a.score, se: winner.a.se, reach: winner.a.reach };
     if (!mastered && !c.advanceAnyway) {

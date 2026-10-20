@@ -162,6 +162,14 @@ describe("flag cue (no compass)", () => {
     expect(flagCue(wall, 0, 0, 0, 110, 0, 1, 0, always).visible).toBe(false);
     expect(flagCue(open, 0, 0, 0, 110, 0, 1, 0, always).visible).toBe(true);
   });
+  it("finds a flag from further away with a sharper detector, and reports its size on the same 48 x 24 scale", () => {
+    expect(flagCue(open, 0, 0, 0, 300, 0, 1, 0, always, 0, false, 1).visible).toBe(false);
+    const far = flagCue(open, 0, 0, 0, 300, 0, 1, 0, always, 0, false, 3.33);
+    expect(far.visible).toBe(true);
+    const near1 = flagCue(open, 0, 0, 0, 110, 0, 1, 0, always), near3 = flagCue(open, 0, 0, 0, 110, 0, 1, 0, always, 0, false, 3.33);
+    expect(near3.size).toBeCloseTo(near1.size, 1);
+    expect(far.size).toBeLessThan(near3.size);
+  });
 });
 
 describe("sonar with props", () => {

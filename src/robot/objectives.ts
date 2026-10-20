@@ -3,7 +3,9 @@ import { mulberry32 } from "../vision/rng";
 import type { Pose } from "./model";
 
 export type GroundPoint={x:number;z:number};
-export type SugarGoal=GroundPoint&{id:string;yaw:number;radius:number;amount:number};
+export type SugarGoal=GroundPoint&{id:string;yaw:number;radius:number;amount:number;
+  /** "flag": drawn as FlyKart Evolve's flag (a pink pennant up a pole), as handed over from an Evolve trial; otherwise a pink cube. */
+  style?:"flag"};
 export type ObjectiveSettings={mode:"explore"|"sugar"|"trail";cue:"paint"|"scent";sugar:number;trailReward:number;pain:number;width:number;decay:number};
 export const DEFAULT_OBJECTIVE:ObjectiveSettings={mode:"explore",cue:"paint",sugar:10,trailReward:2,pain:1,width:.18,decay:0};
 export type MissionSnapshot={settings:ObjectiveSettings;goals:SugarGoal[];trail:GroundPoint[]};
@@ -13,6 +15,7 @@ export function validateMission(raw:unknown):MissionSnapshot {
   const point=(p:GroundPoint)=>p&&Number.isFinite(p.x)&&Number.isFinite(p.z)&&Math.abs(p.x)<=3.5&&Math.abs(p.z)<=3.5;
   const ids=new Set<string>();
   if(r.goals.some(g=>!point(g)||typeof g.id!=="string"||!g.id||g.id==="@robot"||g.id.length>100||ids.has(g.id)||!Number.isFinite(g.yaw)||Math.abs(g.yaw)>Math.PI*100||!Number.isFinite(g.radius)||g.radius<.05||g.radius>.5||!Number.isFinite(g.amount)||g.amount<0||g.amount>100||(ids.add(g.id),false))||r.trail.some(p=>!point(p)))throw new Error("Invalid sugar goals or trail.");
+  if(r.goals.some(g=>g.style!==undefined&&g.style!=="flag"))throw new Error("Unknown sugar goal style.");
   return structuredClone(r);
 }
 export type RewardEvent={amount:number;message:string;goal?:string;kind:"sugar"|"trail"|"pain"};

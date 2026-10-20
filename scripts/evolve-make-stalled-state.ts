@@ -4,14 +4,14 @@
 //   npx vite-node scripts/evolve-make-stalled-state.ts .cache/stalled-state.json
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { SpikingNetwork } from "../src/core";
+import { repositoryBrain } from "../src/evolve/test-brain";
 import { InlineBackend } from "../src/evolve/backend";
 import { EvolutionEngine } from "../src/evolve/engine";
 
 const out = process.argv[2] ?? ".cache/stalled-state.json";
-const engine = EvolutionEngine.fresh(new SpikingNetwork(21, 19).toJSON(), {
+const engine = EvolutionEngine.fresh(repositoryBrain(), {
   population: 6, parents: 3, elites: 1, battery: 2, examSize: 2, examEvery: 1, patience: 2, tournamentSize: 2,
-  branchesPerStage: 1, maxGenerationsPerBranch: 3, lastStage: 2, runSeed: 5, keepPerStage: 2, maxClimbsPerStage: 3, stageStall: 99,
+  branchesPerStage: 1, maxGenerationsPerBranch: 3, lastStage: 2, runSeed: 5, keepPerStage: 2, maxClimbsPerStage: 3, stageStall: 99, retainShare: 0,
 }, new InlineBackend());
 engine.state.goals = { 0: 2, 1: 2 };
 await engine.run(() => engine.state.stalled !== null && engine.state.stalled !== undefined || engine.state.generation > 120);

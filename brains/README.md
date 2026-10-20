@@ -25,6 +25,14 @@ Vision and the 3D habitat. Brains with more than 48 neurons are not accepted by 
 `night1-run.json` is the full saved run (about 8 MB). To carry on from it, open Evolve and use **Open a run file…**: the
 older maxima are tidied to the best three of each stage, and each stage can be climbed again with **Rerun this stage**.
 
+## driver-school-1.json
+
+The repository's visual brain (`assets/flykart-visual.json`) after 80 generations of driver school (`npm run evolve:driver-school`):
+an evolution strategy on waypoint courses, where the brain is handed the bearing of the next waypoint every 48 px of a planned
+path. Behind the map captain (Bayesian search, optical-flow speed, escape turn, water reflex) it found 69 of 72 flags within
+5 minutes in habitats it lived in (`npm run evolve:lifelong`), against 62 of 72 for the brain it came from. On the ordinary
+first-visit stages without a captain it does as before (40 % against 38 %). Use it as the driver, not as a searcher.
+
 ## Making these files from another run
 
 ```bash

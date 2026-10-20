@@ -16,20 +16,20 @@ export type RunProfile = {
 export const PROFILES: Record<ProfileId, RunProfile> = {
   sparse: {
     id: "sparse", title: "Resource sparse (default)",
-    blurb: "One worker at low priority and about 60% duty; 12 candidates, 4 trials per generation, exams of 12, a 3-degree echo beam, layers capped at 128 neurons. The laptop stays usable.",
-    config: { population: 12, parents: 4, elites: 1, battery: 4, examSize: 12, tournamentSize: 24, examEvery: 5, patience: 4, branchesPerStage: 3, maxGenerationsPerBranch: 90, rayStepDeg: 3, layerPerStage: 8, maxHidden: 128, growBy: 8 },
+    blurb: "One worker at low priority and about 60% duty; 12 candidates, 4 trials per generation, exams of 24, a 3-degree echo beam, layers capped at 128 neurons. The laptop stays usable.",
+    config: { population: 12, parents: 4, elites: 1, battery: 4, examSize: 24, tournamentSize: 40, examEvery: 5, patience: 4, branchesPerStage: 3, maxGenerationsPerBranch: 90, rayStepDeg: 3, layerPerStage: 8, maxHidden: 128, growBy: 8 },
     workers: (cores) => Math.max(1, Math.floor(cores / 4)), duty: 0.6, lowPriority: true,
   },
   standard: {
     id: "standard", title: "Standard",
-    blurb: "Most of the cores, 20 candidates, 6 trials per generation, exams of 16, the reference 2-degree echo beam.",
+    blurb: "Most of the cores, 20 candidates, 6 trials per generation, exams of 32, the reference 2-degree echo beam.",
     config: {},
     workers: (cores) => Math.max(1, Math.min(cores - 1, 3)), duty: 1, lowPriority: false,
   },
   thorough: {
     id: "thorough", title: "Thorough",
-    blurb: "Every core but one, 28 candidates, 8 trials per generation, exams of 24 and five maxima per stage: slower to run, steadier to read.",
-    config: { population: 28, parents: 6, elites: 2, battery: 8, examSize: 24, tournamentSize: 48, branchesPerStage: 5, maxGenerationsPerBranch: 180, maxHidden: 160 },
+    blurb: "Every core but one, 28 candidates, 8 trials per generation, exams of 48 and five maxima per stage: slower to run, steadier to read.",
+    config: { population: 28, parents: 6, elites: 2, battery: 8, examSize: 48, tournamentSize: 80, branchesPerStage: 5, maxGenerationsPerBranch: 180, maxHidden: 160 },
     workers: (cores) => Math.max(1, cores - 1), duty: 1, lowPriority: false,
   },
 };

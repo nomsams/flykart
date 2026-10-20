@@ -11,7 +11,7 @@
         <div>
           <p class="eyebrow">FLYKART · EVOLVE · NO COMPASS · CAMERA + SONAR</p>
           <h1>FlyKart Evolve</h1>
-          <p class="lede">Press play and leave it. One brain is bred through six stages, across lawns, pavements and flats, with the real robot's flaws drawn fresh for every trial. Local maxima are filed, compared, and the best one wins.</p>
+          <p class="lede">Press play and leave it. One brain is bred through eight stages: six searches across lawns, pavements and flats, then driver school and living in one place, with the real robot's flaws drawn fresh for every trial. Local maxima are filed, compared, and the best one wins.</p>
         </div>
         <nav class="evo-links" aria-label="FlyKart pages">
           <a href="./vision.html">Vision · open world</a>
@@ -60,6 +60,9 @@
           <label>Best maxima kept per stage<input id="evo-keep-stage" type="number" min="1" max="5" value="3" /></label>
           <label title="A stage is only mastered if the brain still finds at least this share of what each earlier stage's winner found. 0 = do not check.">Keep earlier skills (% of what they were)<input id="evo-retain" type="number" min="0" max="100" step="5" value="80" /></label>
           <label title="Share of each new layer's neurons that are Kenyon-style: few inputs each, quiet, so what they learn does not spill into old behaviour.">Kenyon-style neurons in new layers (%)<input id="evo-kenyon" type="number" min="0" max="100" step="10" value="50" /></label>
+          <label class="evo-check evo-wide" title="Every brain is given a remembered flag (it stays in view for two seconds after it drops out of the picture) and a back-out reflex when it is pinned. Measured to raise the share of flags found by about 12 points on the first run's winners, with no retraining."><input id="evo-memory" type="checkbox" checked /> Short-term memory in front of the brain: a remembered flag, a back-out reflex, a stuck check and motor dead-zone compensation (switch off for the raw senses)</label>
+          <label class="evo-wide" title="A tank with a captain and a driver: the evolved brain drives, the captain decides where to go when no flag is in sight, through the flag inputs the brain already has. Heuristic: a small rule with a map of ground covered, the last place a flag was seen and the dead ends. Map: builds an occupancy map from the camera's clearance estimates and plans a path to the flag it knows of, or to where the flag most probably is (Bayesian search). Stage 8 always has the map captain.">Captain (needs the short-term memory)<select id="evo-captain-mode"><option value="heuristic" selected>Heuristic captain</option><option value="map">Map captain: maps, plans, Bayesian search</option><option value="none">None: the brain decides alone</option></select></label>
+          <label class="evo-wide" title="As built: the ESP32-CAM robot of this repository (the flag found in the 48 x 24 frame, no gyro, the speed input echoes the command). Lean: only the camera (at 160 x 120, so the flag is found 3.3 times as far), the HC-SR04 and a front bumper switch, and a map small enough for the ESP32. Upgraded: the lean robot's camera plus a MEMS gyro and a PMW3901-type optical-flow sensor, each simulated with its noise. Stage 8 uses the upgraded robot unless the run chooses lean or upgraded.">Robot<select id="evo-kit"><option value="base" selected>As built</option><option value="lean">Lean ESP32-CAM: camera 160 x 120, sonar, bumper switch</option><option value="upgraded">Upgraded: + gyro + optical flow</option></select></label>
           <label class="evo-check evo-wide"><input id="evo-advance" type="checkbox" /> Move on even when a stage's goal is not reached (off: each stage is mastered before the next begins)</label>
         </div>
         <div class="evo-run-row evo-small">
@@ -118,7 +121,7 @@
       </section>
 
       <section class="evo-panel" aria-label="Stages">
-        <div class="evo-title"><div><span class="evo-kicker">CURRICULUM</span><strong>Six stages: each is mastered before the next begins</strong></div></div>
+        <div class="evo-title"><div><span class="evo-kicker">CURRICULUM</span><strong>Eight stages: each is mastered before the next begins</strong></div></div>
         <div id="evo-stalled" class="evo-stalled" role="alert" hidden>
           <p id="evo-stalled-text"></p>
           <div class="evo-run-row evo-small"><button id="evo-more" type="button">Carry on: 6 more climbs (or move on if the goal was lowered to what was reached)</button><button id="evo-moveon" type="button">Move on to the next stage anyway</button></div>
@@ -137,7 +140,7 @@
           <label>Reality severity<input id="w-severity" type="number" min="0" max="2.5" step="0.1" value="1" /></label>
           <label>Speed<select id="w-speed"><option value="1">real time</option><option value="3" selected>3×</option><option value="8">8×</option></select></label>
         </div>
-        <div class="evo-run-row evo-small"><button id="w-run" class="evo-primary" type="button">▶ Run trial</button><button id="w-next" type="button">Next seed</button><label class="evo-check"><input id="w-3d" type="checkbox" /> 3D view</label></div>
+        <div class="evo-run-row evo-small"><button id="w-run" class="evo-primary" type="button">▶ Run trial</button><button id="w-next" type="button">Next seed</button><button id="w-robot" type="button" title="Open this trial in the 3D robot habitat: the same brain, habitat, flags, robot and captain, with the wiring and pinout there">Open in 3D robot habitat</button><label class="evo-check"><input id="w-3d" type="checkbox" /> 3D view</label></div>
         <div class="evo-watch-grid">
           <div><canvas id="w-top" width="520" height="520" aria-label="Top-down view of the trial"></canvas><canvas id="w-3d-canvas" width="520" height="520" hidden aria-label="3D view of the trial"></canvas></div>
           <div>

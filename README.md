@@ -129,7 +129,7 @@ npm run robot:camera                 # a sheet of what the 6.5 cm camera sees
 
 ## FlyKart Evolve: overnight breeding for the real robot
 
-`evolve.html` (and `npm run evolve` for the command line) breeds one brain through six stages for hours, unattended, and keeps a record of every
+`evolve.html` (and `npm run evolve` for the command line) breeds one brain through eight stages for hours (six searches, then driver school and living in one place), unattended, and keeps a record of every
 hill it climbs. It is a new part of the project: the racer, Vision and the 3D habitat keep working, and they can all open what it produces.
 
 **The task, as the real robot has it.** One 19-input brain (17 sensor inputs + the HC-SR04's echo closeness and a validity bit) drives 4 outputs. There is
@@ -191,9 +191,295 @@ sonar still hears them). Speed is the brain's own commanded speed (the ESP32 has
 None of these has been run for a full night yet. The mechanics are tested (draws unchanged when a helper is off, the pocket is closed ahead and open behind, the polish only moves
 the readout, resume is exact); whether each one pays for its trials is something a long run has to show, and the generation record (`hard`, `qdCells`, `extra`) is there to look at.
 
+### Reviewing the approach: what the first runs show, and what the fly lab learned
+
+**What the runs show.** Share of flags found on fresh trials (`npm run evolve:baselines` measures the scripted drivers; the evolved numbers are the first run's stage winners on 20 trials each, so about 10 points either way):
+
+| Stage | turn until the flag shows, then go | hand-written expert (Vision lab) | scripted explorer | evolved winner |
+|---|---|---|---|---|
+| 1 empty lawn | 65 % | 53 % | 80 % | **90 %** |
+| 2 light clutter | 29 % | 30 % | 57 % | 35 % (52 % in the second run) |
+| 3 branches, kerbs | 16 % | 19 % | 43 % | 10 % |
+| 4 a flat | 31 % | 35 % | 54 % | 33 % |
+| 5 real-robot flaws | 20 % | 19 % | 25 % | 17 % |
+| 6 a bad day | 9 % | 9 % | 13 % | 7 % |
+
+Evolution learned stage 1 well, and after that did about what a five-line driver does, and at stages 3, 5 and 6 worse than it. More neurons, more generations or more careful gating are not the missing ingredient. Two properties of the task explain most of it. (1) At 48 x 24 pixels the flag is reliably detectable only within about 1.3 m (3 pixels at 1.1 m, 1 pixel at 2 m) in a 7 m arena, so most starts have the flag out of sight and the task is a *search*. (That is why the task is a search; it is not what limits the drivers: with 3.3 times the detector resolution, a 160 x 120 picture, the visual brain, the stage-4 winner and the scripted explorer found the same share of flags, 36 %, 36 % and 50 % against 33 %, 43 % and 53 % at the normal resolution, not because seeing further does not matter but because they then failed to reach the flags they saw from afar; see "Where the flags are lost" below. On the later stages the larger part of what went wrong was a robot that did not move, see the section on the stuck check.) (2) A reactive brain has no short-term memory, and the scripted explorer wins by having three: it keeps heading for a second toward a flag that just left the picture, it commits to a 25-tick back-out when pinned instead of dithering, and (in open ground) it prefers ground it has not covered yet (80 % against 68 % without that map at stage 1; in clutter the map did not help, because dead reckoning from commands drifts). The scripted explorer is not an upper bound; it shows the stages allow at least that much.
+
+**What the face and maze guides (nomsams.github.io/flyfy) did differently, and how it maps here.**
+
+| Lesson from the fly lab | What it says about Evolve |
+|---|---|
+| Most of the gain came from engineered structure (eye layout, contrast filter, a position belief, a map), measured one step at a time on a ladder; evolving the eye, the mood chemical and the learning rule did not clearly beat the plain versions. | Evolving everything from random weights is the least efficient way to get a search strategy. Measure each added piece against the baselines above. |
+| One pass with a teacher gave 99 %; three passes, 54 % (the memory filled up and everything looked familiar). | Teach once from a good driver, then refine; do not just train longer. |
+| A swarm of flies with different views, summed by a simple vote, beat one fly by about 7 points; a learned judge overfit and did worse than the plain vote. Mistake correlation fell from 0.62 to 0.40 when views differed, which is why voting helped. | Specialists (per habitat, per good or bad day) combined by a plain confidence vote would stop one brain from overwriting itself, which is the forgetting problem, without a learned judge. |
+| New flies trained on the photos the swarm gets wrong (boosting) gave 66-69 %, but each run was good to about 2 points. | Worth trying, as hard-example mining for new members; expect a small, noisy gain. |
+| A contrast filter plus averaging 16 frames took fog from 3 % to 88 % and night from 10 % to 93 %, with no training in bad weather. | The "bad day" stage should be met by conditioning the inputs (gain control, averaging) and not by evolving through noise. |
+| A memory made at one height failed at another; one memory per height fixed it. | One specialist per regime, chosen by what the robot is looking at. |
+| Invented recovery behaviours (climbing when unsure, casting when lost) made things worse or never fired. | Be careful with hand-made recovery tricks; the explorer's fixed back-out is the exception that is measured to help (it is also what the delayed pain asks for). |
+| 20-40 trials per setting is good to 7-10 points; differences under 10 are hints. | Evolve's exams use 12 trials (about 12 points of noise) and act on gains of 2 points. Most plateau decisions at the later stages are therefore partly noise. The retention check had the same flaw (8 trials, 17 points of noise, it failed a brain that kept 63 % when 64 % was required) and now uses 16 trials and a half-standard-error allowance. |
+
+**What this suggested, in order, and what became of it** (status in the next section).
+
+1. *A short-term memory the brain can use.* Give the controller the three things the explorer has (a remembered flag bearing and how old it is, how new the ground ahead is in each direction, and whether it is mid back-out) as extra inputs, and teach it once from the scripted explorer before any evolution. This changes the 19-input contract that every brain file shares, which is why it needs a decision.
+2. *A swarm with a plain vote.* Specialists made from the stage winners (and from separate runs), each acting on what it was trained on, combined by confidence; a Kenyon-style familiarity code per specialist to say how well it knows the current situation.
+3. *New members trained on what the swarm fails*, with the weight on a failed trial capped at 4 times, and credit for the gain they add to the swarm.
+4. *Input conditioning* for the bad-day stage.
+
+### Short-term memory in front of the brain, goals and time limits, and what was tried and not kept
+
+The review's first step was built without touching the 19-input format: the memories are *conditioning of what the brain senses* (`sense-memory.ts`), like the fly lab's contrast filter, so every brain file and every page still works. Three pieces, each measured separately on the first run's stage winners (24 fresh trials each on stages 2-5, mean share of flags found; the brains were not retrained):
+
+| Condition | Mean flags found | |
+|---|---|---|
+| Raw senses | 23 % | |
+| Remembered flag (it stays in view, at the bearing it has now, for 2 s after it leaves the picture) | 30 % | the main gain |
+| Back-out reflex when pinned (reverse 24 ticks, steering away) | 26 % | and stuck time falls from 3-10 s a trial to 0.5-2 s |
+| Remembered flag + reflex | **35 %** | on by default (anywhere from 25 to 150 ticks of memory gave 34-37 %) |
+| Map of ground already covered (inhibition of return) | 21 % | **worse**: off by default (it is what the scripted explorer uses in open ground; these brains were not trained with it and dead reckoning drifts in clutter) |
+| Everything together | 27 % | |
+
+On the brains already in the repository, which were never evolved in Evolve (20 fresh trials per stage, raw senses against the default memory; "stuck" is seconds pinned per trial):
+
+| Stage | visual explorer (`assets/flykart-visual.json`) | bundled world controller |
+|---|---|---|
+| 1 empty lawn | 25 % -> **60 %** (stuck 2.2 s -> 0.1 s) | 30 % -> 45 % |
+| 2 light clutter | 38 % -> 48 % (4.6 s -> 1.8 s) | 30 % -> 48 % |
+| 3 branches, kerbs | 23 % -> 43 % (10.5 s -> 3.6 s) | 23 % -> 28 % |
+| 4 a flat | 18 % -> **41 %** | 8 % -> **43 %** |
+| 5 real-robot flaws | 20 % -> 25 % | 20 % -> 17 % |
+| 6 a bad day | 5 % -> 10 % | 8 % -> 8 % |
+
+So a run that starts from either of them starts from about 45-60 % on stage 1 instead of 25-30 %. The engine tests and the browser check's fixtures now start from the visual explorer too (`test-brain.ts`), not from a random network.
+
+With the longer time limits below, the same six winners find 92 / 50 / 21 / 50 / 40 / 10 % on the six stages, against 88 / 33 / 19 / 31 / 19 / 8 % on the raw senses. A brain evolved with the memory on needs it on the robot: the flag memory and the reflex are a few dozen lines and belong in the ESP32 firmware next to the brain (switch off with `--no-memory` or the page's setting).
+
+**Goals and time.** The default goals to move on are now 95 / 85 / 75 / 70 / 65 / 55 % of flags (they were 85 / 75 / 65 / 60 / 55 / 45), and every stage's time limit is 30 % longer (1,450 / 1,950 / 2,200 / 2,450 / 2,750 / 3,000 ticks, 48 s to 100 s of driving), because the winners use most of the old limit on the cluttered stages. For calibration, the scripted explorer finds 93 / 61 / 43 / 56 / 25 / 13 % on the new limits, so the later goals are above what any driver here reaches yet: a run will stop at the first stage it cannot master, say so, and wait. Lower the goal in the curriculum list to what you accept, or rerun.
+
+**Tried, measured, and not made the default.**
+
+| Idea | Result |
+|---|---|
+| Swarm of the stage winners with a plain vote (`npm run evolve:swarm -- file1.json file2.json`) | 38-39 % of flags over six stages against 41 % for the best single brain: no gain, because the winners are descendants of one another and make the same mistakes. Worth trying on brains from independent runs. |
+| Breeding winners of different stages with each other (24 children of 6 pairs, scored on stages 1-5) | Children averaged 44 % against 47 % for their parents; crossing in the stage-1 winner hurt (35 %); the best child (stage 4 x stage 5) scored 58 % against 51 %, which is within the noise of choosing the best of four on 8 trials per stage. Kept as a few extra candidates: the winners of the two latest earlier stages are now gene donors, and the usual trials accept or reject their children. |
+| Map of covered ground | Worse, see above. |
+| Frame averaging of the clearance estimates (the fly lab's fix for night and fog), on top of the memory, stages 2-6 | No gain: 28-33 % of flags with it against 34 % without, at every setting from 0.3 to 0.85 (maybe a few points better at stage 6, within the noise). The option exists (`smoothing`) and is off. The part of that fix that does apply, bridging frames the camera misses, is what the remembered flag already does. |
+| Teaching a brain once from the scripted explorer, on the ticks where they disagree (learning from mistakes only, as in the fly lab), by training the output weights with the delta rule | A failure. Starting from the stage-4 winner (40 % of flags on stages 2-5): after one round 2 %, after the second 39 %, then 32 % and 30 %. 82-99 % of ticks disagreed with the teacher by more than a third, so the evolved hidden neurons do not give a readout that can copy the explorer. Imitation would need the hidden layer trained as well (there is no gradient through the spikes here); not built. |
+
+**The page.** *Rerun this stage* now works while a run is going: the run pauses after the current generation, the stage is rewound, and the run carries on (before, it refused with a message that the next generation's status line overwrote within a second, which made it look as if going back was impossible in headless mode). Messages from your actions now stay on the status line for nine seconds.
+
+### A stuck check, dead-zone compensation, a captain and a driver, and bigger exams
+
+The review found that the evolved brains search worse than a five-line scripted driver, and the memories above closed part of the gap. Looking at *why trials on the later stages end* closed more. Every trial now records how it ended (`endedBy`: goals, crash, timeout, idle, pinned, stall).
+
+**The finding.** On stages 5 and 6 (the real-robot flaws) 20 to 24 of 24 trials of every driver, the scripted explorer included, end with the robot sitting still for ten seconds ("idle") or pinned against something for eight. Giving the stage a measured speed instead of the commanded one lifts the scripted explorer from 17 % to 49 % of flags on stage 5 and from 18 % to 33 % on stage 6 and takes idle plus pinned from 23 of 24 down to 2. The dead zone, the motor lag, the power and the drag, taken away one at a time, change little. The reason is that the real robot has no encoders: its "speed" input is its own command, so a robot jammed against a table leg still reports 40 px/s, and the back-out reflex (which fires when speed is low) never fires. The earlier stages hand the brain a measured speed, which is why this only showed from stage 5.
+
+Two additions to the front end (`sense-memory.ts`) deal with it, both on by default and both switched off with the memory:
+
+* **A stuck check.** Driving at a blocked front for 10 ticks (a third of a second) is taken to mean the robot is wedged, and its reported speed is 0 from then on, for the brain, the reflex and the dead reckoning, until the front clears. It is never used when the speed is measured. Perception alone cannot tell a moving robot from a wedged one: the change between two frames of the (noisy) clearance estimates had the same spread in both (median 1.0 moving, 0.85 stuck), and a blocked front is a true stuck only half the time. As a trigger for a reflex that costs half a second of reversing when wrong, half is enough: idle plus pinned fell from 20-24 of 24 to 1-6 for 8, 10 and 15 ticks alike.
+* **Dead-zone compensation.** What remained was a robot in open ground not moving at all: the brain's pedal was below the motor's dead zone (4 to 26 % duty on these stages), so nothing happened. Motor firmware handles this by measuring the lowest duty that turns the wheels and lifting every pedal above a hair out of the dead zone (`dead + (1 - dead) x pedal`). Here the simulator's dead zone is used as the calibrated value. On a real robot that needs a one-off spin-up test at start; nothing in this repository does that test yet.
+
+Measured on fresh trials (24 per stage, same trials for every row, mean share of flags over the six stages; a gain of 3 points or less is noise):
+
+| Driver | Raw senses + memory as before | + stuck check | + stuck check and dead-zone compensation (default) |
+|---|---|---|---|
+| Repository visual brain | 32.5 % | 32.3 % | **38.8 %** (stage 5: 19 -> 26 %, stage 6: 7 -> 21 %) |
+| Run 1 stage-4 winner | 41.2 % | 40.5 % | 42.7 % |
+| Scripted explorer | 51.6 % | 55.3 % | **57.3 %** (stage 5: 17 -> 38 %) |
+
+So the stuck check alone helps the scripted explorer, which was waiting on its own speed reading, and the dead-zone lift is what helps the brains, whose pedals are gentle. Stage 5 and 6 remain hard: the visual brain finds 26 % and 21 %.
+
+**A captain and a driver** (`captain.ts`). The tank has two crew. The driver is the evolved spiking brain, unchanged: it steers round what the camera and the sonar show, keeps its speed sensible, and drives at a flag it can see. The captain decides where to go when no flag is in sight, which a reactive brain cannot do because it needs memory. It sees the same camera estimates, keeps a dead-reckoned map of ground covered, the last place a flag was seen (turned into a position from its bearing and size) and the places that turned out to be dead ends (where the robot had to back out, or where a heading went nowhere for 1.5 s), and speaks to the driver through the two inputs it already has for a flag: a bearing and a size. Real flags are never overruled; the driver then sees the real thing. The captain is a heuristic with four numbers (size of the pull, ticks of commitment to a heading, weight of uncovered ground against open ground, ticks a lost flag is still steered to), so every brain file works with it unchanged and it can be told apart from the brain in a run. Switch it off with `--no-captain` or the page's checkbox.
+
+Measured on trials it was not tuned on (24 per stage, the same trials with and without; mean share of flags over the six stages):
+
+| Driver | No captain | Captain | |
+|---|---|---|---|
+| Repository visual brain | 33.8 % | **45.6 %** | stage 2: 27 -> 56 %, stage 4: 52 -> 65 %, stage 6: 15 -> 25 % |
+| Bundled world controller | 33.8 % | **44.8 %** | stage 2: 33 -> 65 %, stage 4: 46 -> 65 % |
+| Run 1 stage-4 winner | 44.8 % | 47.7 % | within the noise |
+| Run 1 stage-6 winner | 46.1 % | 47.2 % | within the noise; stage 4 and 5 slightly worse |
+
+The captain helps a driver that has no search of its own by about 11 points, and helps the evolved winners by 1 to 3 points, which is nothing one can distinguish from luck: they have already learned a search that does what the captain does, and the captain's headings sometimes disagree with theirs. Varying the captain's numbers one at a time on the visual brain (16 trials a stage; none 41.7 %, defaults 43.6 %) gave 40.5 to 45.0 %, all within the noise, so the defaults are not tuned and the plain truth is that nothing is known about which values are good. `npm run evolve:captain -- brain.json --stages=2,3,4` tunes the four numbers for a given driver by coordinate search on the same trials for every candidate and then checks the result on trials the search did not see, keeping it only if it is not worse there (`captain-tune.ts`).
+
+**Driver school.** A driver that is to follow a captain needs to be good at following a bearing round obstacles, and the task gives it that only when a flag happens to be in view. So a share of the current stage's training trials (`guidedShare`, 25 %; `--guided-share`) is run as driver school: the flag's true direction is handed over as a captain would, about 4 degrees off, with a size that grows as the flag nears, whatever the camera shows. The signal is dense (a target on every tick). Exams are never guided, so what is reported is what the driver does with the camera and the captain. **This is built and its mechanics are tested, but no run has measured whether it helps.** A fair test is two equal runs, with and without, on several seeds; one run per arm on this laptop is within the noise of a stage's exam.
+
+**Bigger exams.** The default exams were too small for the decisions made on them: with half the trials succeeding, an exam of 12 has a standard error of 14 points, 16 of 12 points, 24 of 10, 32 of 9, 48 of 7. The profiles now use exams of 24 (sparse), 32 (standard) and 48 (thorough), and tournaments of 40, 60 and 80 trials (they were 12/16/24 and 24/36/48). Every exam costs about twice what it did. Whether that changes where a run ends up has not been measured; it removes the kind of false stop seen in the second run, where one exam read the retention of stage 1 as 63 % against 64 %.
+
+**A yardstick in the log.** `public/evolve-baselines.json` (`npm run evolve:baselines`) is now measured behind the same front end, and also holds the repository's visual brain alone and with the captain. The Evolve log appends "scripted explorer N% (+x)" to every local maximum and tournament, and the page shows the same beside each stage. It is a yardstick only: it does not gate anything, and the stage goals are unchanged.
+
+| Share of flags, 24 fresh trials (seeds 9100+), all behind the front end | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|
+| Turn-and-go | 83 | 67 | 31 | 44 | 33 | 14 |
+| Hand-written expert | 67 | 60 | 35 | 54 | 38 | 19 |
+| Scripted explorer | **96** | **79** | **46** | **65** | 37 | 20 |
+| Repository visual brain | 54 | 54 | 33 | 44 | 26 | 19 |
+| ... with the captain | 42 | 50 | **46** | 63 | 33 | 11 |
+| Goal to move on | 95 | 85 | 75 | 70 | 65 | 55 |
+
+One stage-sized row is within about 10 points of luck, so only the large differences mean anything: the scripted explorer finds 96 and 79 % on stages 1 and 2 and the goals ask for 95 and 85, but on stages 3, 5 and 6 the goals (75, 65, 55 %) are far above what the scripted explorer finds (46, 37, 20 %). Nothing here changes the goals; it means a brain that does as well as the scripted explorer will still stall on those three stages, and that the goals were set from what seemed reasonable, not from what any driver has reached.
+
+### Where the flags are lost, and what would change it (the problem, measured)
+
+Evolving the brain harder had stopped paying, so the task itself was taken apart. **The problem:** a robot with a 104-degree, 48 x 24 camera (nine clearance estimates out to 2.4 m, the flag's bearing and size when it is in view and not hidden), a sonar and its own pedal commands must reach two or three flags in a 7 m habitat within 48 to 100 s, with no map, no position and no compass. Reaching a flag needs three things in a row: **detecting** it, **getting to it** round whatever is in the way, and **not getting stuck** on the way. The stuck part was fixed above. The other two were measured with an *oracle ladder*: drivers that each remove one difficulty with knowledge the robot does not have (`npm run evolve:oracle`, `npm run evolve:guided`; stages 2-6, 16 trials a stage, the same trials for every row).
+
+| Driver | Mean share of flags, stages 2-6 | Flags never seen / seen but not reached (of about 200) |
+|---|---|---|
+| Knows the floor and every flag, plans a shortest path | **92 %** (100 / 97 / 91 / 94 / 79) | 12 / 5 |
+| Knows the floor and its pose, not the flags: covers ground the camera has not seen, then plans to a flag it sees | 53 % | 83 / 10 |
+| ... the same with a 3.3 times sharper flag detector | **76 %** | 34 / 11 |
+| Handed the true bearing of the nearest flag every tick, no planning (driver school) | visual brain 70 %, bundled 66 %, run-1 winner 54 %, scripted explorer 55 %, turn-and-go 52 % | |
+| Scripted explorer, own senses | 55 % | 73 / 20 |
+| Evolved brains, own senses (with or without the captain) | 36-47 % | 72-87 / 28-56 |
+
+What it says:
+
+1. **The stages are solvable.** With the flags known, 92 % are reached in time, with this drivetrain and its flaws. Time limits and motors are not the problem.
+2. **Seeing is the first ceiling.** Even with a perfect map and pose, covering the habitat with this camera never sees 40 % of the flags. Search theory says why: the chance of finding a target by search is about 1 - exp(-W L / A) (Koopman), where W is the width the sensor sweeps, L the path driven and A the area. W grows with how far away the flag is detectable (about 1.3 m), so detection range is the master lever. A detector 3.3 times sharper (a pink-blob detector on the ESP32-CAM's 160 x 120 frame, where the clearance network keeps its 48 x 24) lifts the covering oracle from 53 to 76 %. A taller pole makes things worse (the low, down-pitched camera loses it) and seeing through clutter helps less than range does. The earlier conclusion that resolution "changed nothing" was wrong in its reading: the drivers then saw twice as many flags but did not reach them (never seen 73 -> 40, seen but not reached 20 -> 54 for the scripted explorer), because of the second ceiling.
+3. **Getting there is the second ceiling.** Handed the exact bearing every tick, reactive drivers reach only 52-70 %, against 92 % for a driver that plans: a bearing that points into a sofa leads into the sofa. This is the classic local-minimum problem of reactive navigation, and no reflex fixes it; it needs a map and a plan. The evolved brains also take 10-12 s from first sight to arrival against 4-6 s for the scripted drivers.
+4. **The robot does not know where it is.** Dead reckoning from the robot's own commands is off by 24 degrees and 1.2 m after 30 s on stage 2, and by 67 degrees and 3.3 m on stage 5 (median of 12 trials). Any memory of places (covered ground, where the flag was) is worthless after 10 to 20 s, which is why the covered-ground map made brains worse.
+5. **Learning more cannot fix 2 or 3.** They are limits of what the robot senses and remembers, not of what the brain has learned. That is why every improvement to the breeding gave little.
+
+**A first test of the remedy** (the prototype of what is now `src/evolve/map-captain.ts`): a captain that builds an occupancy map from the robot's own clearance estimates, keeps a map of ground already searched, and plans a shortest path to the flag it knows about, or else to the nearest ground not yet searched, handing the driver the bearing of a point 40 px along the path, so the driver only steers toward something directly reachable. The driver is the repository's visual brain, unchanged (stages 2-6, 16 trials a stage):
+
+| | 48 x 24 flag detector | 3.3 x detector |
+|---|---|---|
+| Visual brain, no map captain | 40 % | 45 % |
+| + map captain, true pose | 46 % | 53 % |
+| + map captain, gyro heading (about 3 degrees a minute of drift) and the speed input | 50 % | **57 %** (59 % without the stall cutoff) |
+| + map captain, today's dead reckoning | 42 % | 51 % |
+| Scripted explorer, no map captain | 50 % | 50 % |
+
+So the far detector and the map captain together take the brain from 40 to 57 %, past the scripted explorer for the first time. A prototype, not a finished part: many of its trials still end on the stall rule or the time limit, it is 20 points below the covering oracle (76 %), and how much the gyro matters is not settled (true pose did no better than the gyro, within the noise of 80 trials).
+
+**Things that were tried and did not help:** a Bug-style detour in the heuristic captain (go round on the more open side until the way clears): no change. Teaching the brain to imitate the scripted explorer by DAgger with an evolved imitation loss (the explorer labels every tick the brain drives; 48 trials, 80,000 ticks): the loss fell, the driving got worse (44 -> 45 -> 32 -> 30 -> 33 %). This brain cannot be bent into the teacher by mutation.
+
+**What the published work says, and the plan it suggests.**
+
+* *Modular beats end-to-end for real robots.* Gervet et al. (2023, "Navigating to objects in the real world") compared classical, modular and end-to-end object-goal navigation in six real homes: the modular system (a map, a frontier-based search, a planner, learned perception) reached 90 %; end-to-end policies dropped from 77 % in simulation to 23 % on the robot. The same split fits here: the captain maps and plans, the evolved brain drives.
+* *Exploration by frontiers.* Yamauchi (1997) sends the robot to the nearest boundary between known-free and unknown space; the map captain does the same with "not yet searched by the flag detector" in place of "unknown".
+* *Insects navigate with a compass and an odometer.* The central-complex model of Stone et al. (2017) integrates a polarised-light compass heading with optic-flow speed; desert ants run their systematic search loops centred on where their path integrator says the nest is (Wehner and Srinivasan, 1981). The robot's equivalent of the sky compass is a gyro (it gives turn rate, not north); a few-euro MEMS gyro would make the remembered flag and the map hold for minutes rather than seconds.
+* *If the driver is to be learned better, use gradients.* Spiking networks with adaptive thresholds have working memory and can be trained with backpropagation through time (Bellec et al. 2018, LSNN); population-coded spiking actors trained with deep RL match ordinary networks on continuous control (PopSAN, Tang et al. 2020). A privileged teacher distilled into a sensor-only student (Learning by Cheating, Chen et al. 2019) is the standard way to make a dense learning signal, but only when the teacher acts on what the student can know.
+* *Evolution needs more trials per decision, not more ideas.* Evolution strategies scale by running many noisy evaluations in parallel with common random numbers and mirrored sampling (Salimans et al. 2017); this laptop runs one worker.
+
+The plan that follows: (1) put the far flag detector in every stage (`flagDetectScale`, a firmware change on the robot); (2) turn the map captain into a part of Evolve with tests and the page switch, and let it be the captain; (3) breed the brain as the driver of short waypoints (driver school), which is the part a reactive brain can be good at; (4) add a gyro to the robot and to the reality model; (5) only then decide whether the driver needs gradient training.
+
+### Living in one place: the robot that may take its time (towards 90 %)
+
+**How Evolve trains today.** Every training trial is a freshly generated habitat (a new seed for the layout and the flags), and a "life" is one visit of 48 to 100 s to a place the robot has never seen. Only the exams reuse a fixed set of places, and nothing is carried from one trial to the next. That is the hardest version of the task: a first visit, against the clock.
+
+**The other version.** A robot that lives in one place (a flat, a garden), starts every trial from its dock as a forager starts from its nest, may keep what it learned, and is not in a hurry. The question becomes: given enough time, does it always find the flag, and does it get faster?
+
+**The mathematics.** Treat the flag's position as a probability map b(c) over the floor cells c. A look from pose x that does not show the flag lowers every cell it covered by the detection probability: b(c) <- b(c) (1 - p(x, c)) / (1 - sum p b), and raises everything else (negative information, the method that found the wreck of Air France 447 in a week after two years of searching; Stone et al. 2014). Three conditions make the search *complete*, meaning the chance of finding the flag tends to 1 as time grows: (1) every cell where a flag can stand can be seen from somewhere the robot can reach; (2) the robot never stops for good (stuck, pinned, wedged); (3) its belief about where it is stays consistent with where it is. With those, the chance of not having found the flag after a search of length L falls roughly as exp(-W L / A) (Koopman), and because detection is imperfect, ground already searched keeps a little probability and must be searched again rather than written off. Where to look next: the place with the most probability seen per second of travel. For a static target and no travel between looks, the classical optimal rule is to look next where p q / t is highest (prior times detection chance over the time a look costs; Blackwell); with travel it becomes a ratio heuristic. Learning in one place enters the same equations: places where flags were found before raise the prior b(c) ("sugar"), places where the robot got hurt raise the cost of crossing them ("pain"), and familiarity is a map that makes (3) hold.
+
+**Measured** (`npm run evolve:lifelong`; 9 habitats of stages 3-5, the same dock, one flag per trial at one of three favourite spots of that habitat, 5 minutes per trial, the 3.3x flag detector; 27-54 trials per cell, so about +-9 points):
+
+| Within 5 minutes | Brain + map captain | Brain alone | Scripted explorer |
+|---|---|---|---|
+| As it is | 63-70 % | 61-70 % | 80-81 % |
+| + an escape turn when backing out fails | 74 % | 67 % | 59 % |
+| + a ground optical-flow sensor (true speed) | 78 % | 70 % | 81 % |
+| + both | 78 % | **78 %** | 70 % |
+| Covering oracle (perfect map and pose), 2-3 flags, 5 minutes | | | 82 % (its misses: mostly pinned or in a pond, only one ran out of time) |
+
+Keeping the map between trials ("familiarity") and checking the places where flags were found before ("sugar") made no difference here: 63-67 % against 70 %, though sugar found more flags in the first 30 s (24 % against 17 %). The reason showed in the traces: with a long clock the trials were not lost to search but to the robot *stopping* (7 of 27 trials of the brain with the map captain): wedged in a tight spot with the flag behind it (the brain steers but gives no throttle, and a kart cannot turn on the spot), or sitting still in open ground while its speed input, which only echoes the command, says it is doing 30 px/s, which also sends the dead reckoning and the map off into nowhere. An escape (a multi-point turn after a failed back-out; `escape` in the sense memory, off by default) and a sensor for real motion fix most of that. Re-searching ground once everything has been looked at is in the map captain (one look is not proof).
+
+**Reaching 90 % in one place.** The steps after that, each measured on the same 12 habitats of stages 3-5 (3 trials each, one flag at one of three spots, 5 minutes a trial, the 3.3x flag detector; 36 trials a row, so about +-6 points):
+
+| Brain behind the map captain, within 5 minutes | Found | How the misses ended |
+|---|---|---|
+| Optical-flow speed + escape turn (previous step, 9 of these habitats, 27 trials) | 78 % | 4 timeouts, 2 pinned |
+| + water reflex (back out when the camera's surface estimate says water) | 83 % | 4 timeouts, 2 pinned |
+| + Bayesian search (a probability map lowered by every look that shows nothing; next goal = most probability seen per pixel of travel) | 86 % | 3 idle, 2 timeouts |
+| Same, a scripted explorer as the driver | 72 % | 7 into a pond |
+| Same, the five-line turn-and-go driver | 81 % | 6 into a pond |
+| Same, **the brain after driver school** (`brains/driver-school-1.json`) | **92 %** | 3 timeouts, nothing stopped or crashed |
+| Confirmation on 12 habitats nothing was tuned on: driver-school brain | **100 %** (36 of 36, median 37-57 s) | |
+| ... the brain it came from | 86 % (31 of 36) | 3 timeouts, 2 pinned |
+
+The remaining loss was the *driver*. On waypoint courses (a planned path through clutter cut into waypoints 48 px apart, the next waypoint handed over every tick as the captain does) the repository's visual brain scored 0.46, the turn-and-go driver 0.77 and the scripted explorer 0.87. **Driver school** (`npm run evolve:driver-school`) breeds the brain on exactly those courses, a dense signal (every waypoint counts, and the time), with an OpenAI-style evolution strategy: mirrored pairs of weight perturbations drive the same courses, fitnesses are ranked, and the weights move along the rank-weighted average of all perturbations, so the noise of a few trials averages out instead of being selected for. Keeping the best of ten mutants each generation, the older way, wandered (0.46 -> 0.46 -> 0.42 -> 0.48 over 75 generations). The strategy did not climb steadily either (0.54 at generation 10, 0.45-0.53 afterwards), and the brain kept is the best of eight checkpoints on 24 held-out courses, so its course score is optimistic. Its real test is the table above, in habitats it never saw: it is the one driver that neither stopped nor drove into water. On the ordinary first-visit stages without a captain it does as before (40 % against 38 %).
+
+Notes, so the number is not read for more than it is:
+* None of the 92 % and 100 % runs kept anything between trials: a fresh map every trial. Learning the place (keeping the map, checking the sugar spots) made the first minute faster but did not raise the 5-minute total with three trials per place.
+* The optical-flow sensor is simulated as the true speed, the gyro as 3 degrees a minute of drift, the flag detector at 3.3 times the resolution. A real PMW3901 is noisier; none of the three exists on the robot yet.
+* These runs used prototypes in `scripts/`; the parts are now in Evolve (next section), and the numbers were checked again on them.
+* The water reflex is now on by default in the front end (neutral on the training stages: 38.3 % against 38.5 %). The escape turn stays off by default: it costs 7 points on the short training stages, where each 4-second turn is time the trial does not have. Reporting a waypoint behind the robot at the edge of the camera's view (`EDGE=1`; the brain has never seen a flag further round than +-52 degrees and freezes) cured most freezes but slowed the turning, a wash (83 % against 86 %).
+
+**The road beyond, in order** (written before the steps above; 1 and 3 are now done in the prototype):
+1. **Never stop for good.** Pinned, wedged, idle and ponds are now the main losses with time to spare, for every driver, the oracle included. A ground optical-flow sensor (a PMW3901-type mouse sensor, some 10-20 euros, as drones use; the bee's odometer is optic flow too) gives true speed, so the robot knows when it is not moving; a bumper switch tells it when it has touched something; the escape turn gets it out.
+2. **Know where you are.** A gyro for heading plus optical flow for distance is real odometry (insect path integration: a compass and optic-flow speed, Stone et al. 2017). Starting every trial from the dock resets it, the way an ant's path integrator resets at the nest. With a familiar map, Monte Carlo localization (a particle filter matching the nine clearance readings and the sonar to the map; Dellaert et al. 1999) keeps the pose on the map for minutes; this is the condition (3) above.
+3. **Search as Bayesian search.** Replace "nearest ground not yet searched" by the probability map above, with negative information and the p q / t rule, and with re-search built in instead of bolted on.
+4. **Learn the place.** Familiarization before the first flag (the learning walks of ants and bees, Zeil; "first return, then explore", Go-Explore, Ecoffet et al. 2021: keep an archive of places reached, return to the most promising, explore from there). Sugar as the prior of the probability map, pain as the cost of crossing a cell (a Beta-Bernoulli estimate per cell of how often crossing it ended in a collision or a pin). These are the right places for sugar and pain: they are slow, place-bound facts that a map stores well and a reactive brain cannot.
+5. **Let the brain learn while it lives, and breed the learning.** For the driver, a three-factor rule on the spiking network's readout: a synapse that was active just before an action keeps a decaying eligibility trace, and a dopamine-like signal (+ for sugar: a flag reached, the distance to the waypoint falling; - for pain: a collision, a pin) turns the traces into weight changes. Eligibility traces are how a reward that comes seconds after the action still reaches the synapses that caused it (Izhikevich 2007, the distal-reward problem). Evolution then breeds the learning rule (rates, trace lengths, how much pain counts) rather than only the weights, as Najarro and Risi (2020) did with evolved Hebbian rules: a brain that is born good at learning is bred, not one born knowing a single place (the Baldwin effect). In the fly, this is the mushroom body: Kenyon cells as a sparse code of the current view and place, dopamine neurons for reward and punishment, and output neurons whose synapses learn approach or avoid; the same circuit has been shown to learn visual routes (Ardin et al. 2016).
+
+Of these, 1 and 3 are built (next section); 2 in part (a gyro on the upgraded robot; no localization against a familiar map yet); 4 and 5 are not.
+
+### The captain, the upgraded robot, driver school and lives are now parts of Evolve
+
+What the experiments above found is now built into Evolve itself, so a run breeds against it.
+
+| Part | Where | What it is |
+|---|---|---|
+| Map captain | `src/evolve/map-captain.ts`, page **Captain** setting, `--captain=map` | Occupancy map from the clearance estimates, Bayesian search (or `frontier`), shortest paths, a waypoint 40 px along the path handed to the driver through the flag inputs; optional `keepMap` and `sugar` for a robot that lives in one place. It sits in the sense memory, like the heuristic captain, and takes over from it. |
+| Upgraded robot | `RobotKit` in `src/evolve/reality.ts`, page **Robot** setting, `--kit=upgraded` | The 160 x 120 flag detector (3.3 times the range), a gyro (the sense memory takes its heading from it) and an optical-flow sensor (true speed, 6 % noise). The robot as built is the default. Parts list and things to check before buying: `docs/robot-upgrades.md`. |
+| Pixel flag detector | `src/evolve/flag-detector.ts` (tested), C version in `docs/robot-upgrades.md` | The pink-blob detector the upgraded robot would run on its 160 x 120 frame, reporting bearing and size on the brain's 48 x 24 scale. The simulation models it geometrically; this is the reference for the firmware (the C is not compiled or tested on the ESP32). |
+| **Stage 7 · Driver school** | `kind: "school"` in `STAGES`, `src/evolve/courses.ts` | Waypoint courses with the next waypoint's bearing handed over every tick. Success is the share of waypoints reached within 3 s each. Goal 60 %: on fresh courses the scripted explorer reaches 88 %, the turn-and-go driver 66 %, the hand-written expert 55 %, the driver-school brain 48 %, the visual brain 43 %. |
+| **Stage 8 · Living in one place** | `kind: "life"` in `STAGES`, `src/evolve/life.ts` | A trial of this stage is a life: three trials from the same dock, one flag each (at one of three favourite spots), five minutes each, with the upgraded robot (or the run's own robot when the run chooses lean or upgraded), the map captain keeping its map, and the escape turn when the robot measures its speed. Success is the share of flags found. Goal 90 %. |
+
+The two new stages come after the six search stages, so a run saved before keeps its stage numbers, and an older run resumed today carries on into them. Every stage still has to be mastered before the next, and earlier stages are still rehearsed. The engine ran both new stages end to end (climbs, exams, tournaments, through to the end of the run) with tiny settings; a full run on them has not been made. A life costs up to fifteen minutes of simulated driving, so stage 8 is slow: expect an exam on it to take minutes. The baselines (`npm run evolve:baselines`) now cover stage 7 and skip lives unless asked (`-- 24 --life`). They now run through the same case runner as the brains, which draws each trial's robot flaws differently from before, so the scripted explorer's row moved within the noise of 24 trials (now 92 / 67 / 38 / 63 / 53 / 19 % on stages 1-6, 88 % on stage 7).
+
+The scripts use the same parts now: `npm run evolve:lifelong` (living in one place; `KIT=base` for the robot as built, `SEARCH=frontier`, `ESCAPE=0`, `EDGE=1`, `SEEDBASE=`, `STAGES=`, `SCHOOLED=`), `npm run evolve:first-visit` (a first visit with a long clock), `npm run evolve:driver-school` (the evolution-strategy driver school on the same courses as stage 7; `--kit=upgraded`). Ported to the real modules, the confirmation run reproduces: on the 12 confirmation habitats the driver-school brain behind the map captain found 92 % of the flags within 5 minutes (the prototype 100 %; the flow sensor now has its 6 % noise and the flags are drawn differently), the visual brain behind it 83 %, the visual brain alone 75 %.
+
+**First visits with time** (`npm run evolve:first-visit -- 12 5`; stages 2-6, two or three flags, a place never seen before, 5 minutes, 12 trials a stage):
+
+| | Stage 2 | 3 | 4 | 5 | 6 | Mean |
+|---|---|---|---|---|---|---|
+| Visual brain, robot as built, no captain | 73 % | 63 % | 75 % | 61 % | 39 % | 62 % |
+| Visual brain + map captain, upgraded robot | 92 % | 83 % | 83 % | 79 % | 49 % | 77 % |
+| **Driver-school brain + map captain, upgraded robot** | 88 % | 96 % | 96 % | 75 % | 51 % | **81 %** |
+| Scripted explorer, upgraded robot | 83 % | 71 % | 96 % | 82 % | 61 % | 79 % |
+
+So with time, the full setup finds about four flags in five on a first visit, and nearly all on the middle stages; stage 6 (a bad day: flat battery, low light, crowded rooms, three flags) stays at about half, and there the trials mostly run out of time (13 of the 60 schooled trials). That is the next thing to look at.
+
+### The lean robot, and the brains in the 3D habitat
+
+**The lean robot** (`LEAN_KIT`; Evolve's **Robot · Lean ESP32-CAM**, `--kit=lean`; the 3D habitat's **Set up lean robot**) is everything above for the robot that adds no sensor board: the ESP32-CAM's camera at QQVGA (160 x 120 RGB565, one step above the OV2640's smallest frame; the pink-blob detector reads it, the clearance network reads a 48 x 24 copy), the HC-SR04, and one front bumper switch, with the map captain on 16 px cells so its maps fit in the ESP32's own RAM. No gyro and no optical-flow sensor: its speed and position come from its motor commands. Pinout, the camera's field of view and the memory and time budget are in `docs/robot-upgrades.md` (in short: about 220 KB and a few milliseconds a frame, counted from the code; the bumper switch takes GPIO33, the status-LED pad, the only input left once the motors and the sonar are wired).
+
+Measured on FlyKart Evolve's trials (first visits to stages 2-6 with five minutes, 12 trials a stage; living in one place as above, 36 trials; the driver-school brain behind the map captain), and how the collision sensor got there:
+
+| Lean robot | First visits, stages 2 / 3 / 4 / 5 / 6 | Mean | Living in one place |
+|---|---|---|---|
+| Collision sensor as a back-out at every bump, with the escape turn | 88 / 69 / 92 / 18 / 8 % | 55 % | 61 % |
+| Collision sensor as "the robot is not moving" for a tick, no escape turn | 92 / 79 / 96 / 63 / 28 % | 71 % | 69 % |
+| Bumper switch read as "touching anything", back out after half a second | 79 / 46 / 75 / 63 / 10 % | 54 % | 39 % |
+| No collision sensor at all | 79 / 88 / 96 / 72 / 40 % | 75 % | |
+| **Front bumper switch: pressed at the nose for half a second while driving, back out** | 79 / 88 / 96 / 81 / 40 % | **77 %** | **75 %** |
+| Upgraded robot (+ gyro + optical flow), for comparison | 88 / 96 / 96 / 75 / 51 % | 81 % | 92 % |
+
+Without a speed measurement, every reflex that backs out on a contact is a risk: a graze sends the robot back into the next thing, and on stages 5-6 most of those trials ended pinned. The escape turn is therefore only used on a robot that measures its speed, and the bumper reacts only to a lasting press at the nose. The lean robot ends up four points below the upgraded one on first visits and seventeen below it when living in one place, where its command odometry is what loses (the map and the remembered flag drift). With 8 px map cells instead of 16 it did between 1 point worse and 5 points better (within the noise), so the smaller map costs little.
+
+**The brains in the 3D habitat.** The robot habitat (`robot.html`) has a new motor source, **Evolve brain · Evolve front end + captain**, and an **Evolve brain test** panel: the robot (as built, lean, upgraded), the captain (map, heuristic, none), the perception (below), the repository's Evolve brains (`public/evolve-brains/`), **Build Evolve habitat + flags** (any habitat, seed, clutter and number of flags, built exactly as Evolve's trials build it), **Set up lean robot**, a status line, and a cyan ball and ring for the captain's next waypoint and goal. Evolve's **Watch** panel has **Open in 3D robot habitat**: the watched trial (brain, habitat, start, flags, robot, captain) is handed over and rebuilt there. The pilot (`src/robot/evolve-pilot.ts`) is Evolve's own front end and flag detector on the 3D camera, so a brain drives there as it was bred.
+
+Things that did not match between Evolve and the 3D habitat, found by driving brains there, and what was done:
+
+| Mismatch | Fixed |
+|---|---|
+| The 3D flag cue had another scale (bearing = pixel centroid x 0.18, strength = pixel share x 12) | Evolve's pink-blob detector on the 3D camera's 160 x 120 frame, Evolve's bearing and size |
+| The 3D camera was 66 degrees wide; Evolve, and the 3D habitat's own clearance network, are 104 | The lean preset sets 104; the docs say the real robot needs a wide-angle module |
+| The 3D target was an 8 cm pink cube on the floor; Evolve's flag is a #ff3399 pennant 31-51 cm up a pole | Evolve flags are drawn as a pink sleeve on a pole (a flat pennant vanished edge-on: 0 pixels from the side) |
+| The 3D page always built Evolve habitats at clutter 0.55 | The builder takes the trial's clutter, seed, start and flags |
+| Evolve's kart is a 9 cm disc, the 3D robot 26 x 17 cm: a start clear for the kart can overlap a shelf | The nearest clear pose within 60 cm |
+| The default program was the drive check, which ignores the brain | The Evolve source runs the "04 · Fly brain" sketch |
+| The 3D page folds the sonar into the front clearance sector and blends its own visual memory in | Not for Evolve brains: they get the inputs they were bred on |
+| The map captain could mark an obstacle in the robot's own cell and seal itself in | No obstacle within 16 px of the robot, and the cells round it are cleared if it ever has nowhere to go |
+
+**Not fixed: the clearance network.** The 3D habitat's clearance network was trained on 36,000 frames of the Vision lab's own software camera and worlds; on the 3D renders of Evolve's flats it reads parquet and walls as obstacles all round (0.8-1.1 in every sector with the sonar reading 91 cm clear). Evolve never used it (it models the estimates as the true geometry plus noise). So the test panel's **Perception** defaults to **simulated estimates, as Evolve** (the habitat's true clearance plus noise); **camera network** shows the gap. Retraining the network on 3D renders is the next step for the 3D habitat, and on a real robot the same question applies to real camera images.
+
+In the 3D flat (stage-4 trial, seed 5, lean robot, map captain, simulated perception) the brain handed over from Evolve found both flags in 175 s without touching anything; in another flat (seed 3), where the robot first got stuck against a low shelf, the bumper switch got it out and it found one of the two flags in 320 s.
+
 ### What the controller senses in Evolve (and what it does not)
 
-The 19 inputs of the brain are: the pink flag's bearing and apparent size, **only when the 48 x 24 camera picture shows it** (0 and 0 otherwise); nine camera-estimated clearance sectors and the surface ahead; its own commanded speed and last two pedals (no encoders); two derived hints (the most open heading, a suggested speed); and the HC-SR04 echo's closeness and strength, which is silent on a bad day. There is **no compass, no flag position or distance, no pose, and no collision or vibration input**: bumping and getting stuck only cost points afterwards (impact pain, the overseer, delayed pain), they are not something the brain feels. So the robot searches by what it sees and hears, steers to the flag once it sees it, and loses sight of it for the last stretch (a 50 cm flag leaves the picture inside about 65 px). Adding a collision input, or a memory of the last bearing, would change the 19-input contract that every brain file and page shares; it is deliberately not done yet.
+The 19 inputs of the brain are: the pink flag's bearing and apparent size, **only when the 48 x 24 camera picture shows it** (0 and 0 otherwise); nine camera-estimated clearance sectors and the surface ahead; its own commanded speed and last two pedals (no encoders); two derived hints (the most open heading, a suggested speed); and the HC-SR04 echo's closeness and strength, which is silent on a bad day. There is **no compass, no flag position or distance, no pose, and no collision or vibration input**: bumping and getting stuck only cost points afterwards (impact pain, the overseer, delayed pain), they are not something the brain feels. So the robot searches by what it sees and hears and steers to the flag once it sees it; a short-term memory in front of the brain (next section) keeps the flag in view for two seconds after it leaves the picture, which it does inside about 65 px for a 50 cm flag. Adding a collision input, or a memory of the last bearing, would change the 19-input contract that every brain file and page shares; it is deliberately not done yet.
 
 ### Not forgetting: rehearsal, retention and sparse new layers
 
@@ -288,7 +574,7 @@ a mating cannot break that, a layer at plasticity 0 does not move at all). A "gr
 
 ### Resource-sparse mode (the default)
 
-`--profile=sparse` (also the page's "Resources" selector) runs one worker at low priority with about 60 % duty, 12 candidates, 4 trials per generation, exams of 12, a 3-degree echo beam and layers
+`--profile=sparse` (also the page's "Resources" selector) runs one worker at low priority with about 60 % duty, 12 candidates, 4 trials per generation, exams of 24, a 3-degree echo beam and layers
 capped at 128 neurons, so the laptop stays usable and cool. `standard` and `thorough` use more of the machine; any single flag (`--workers`, `--duty`, `--pop`, ...) overrides the profile.
 
 ### Using it

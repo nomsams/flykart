@@ -26,7 +26,57 @@ export type Reality = {
   speedFeedback: "command" | "measured";
   /** Stretches of a trial (start tick, length) when the sonar returns nothing, or the camera delivers the same frame. */
   faults: { sonarOut: [number, number][]; cameraFreeze: [number, number][] };
+  /** What-if knobs for experiments (absent in every stage): the pennant raised this many px on a taller pole, and a flag seen through anything in the way. */
+  flagLift?: number; flagSeeThrough?: boolean;
+  /** Resolution of the flag detector relative to the 48 x 24 frame (1 = the same frame; 3.33 = a 160 x 120 colour-blob detector on the ESP32-CAM). */
+  flagDetectScale?: number;
+  /** An optical-flow ground sensor (see RobotKit): the speed input is the true speed with this relative noise (0.06 = 6 %). */
+  flowNoise?: number;
+  /** A MEMS gyro (see RobotKit): the robot knows its heading change since the start, off by a random walk of this many radians per tick. */
+  gyroDrift?: number;
+  /** A front bumper switch: pressed while the robot touches something and drives forward. */
+  bumper?: boolean;
 };
+
+/**
+ * What the robot carries. "As built" is the ESP32-CAM robot of this repository: the flag found in the same 48 x 24 frame the
+ * clearance network sees, no gyro, and a speed input that only echoes its own command. "Upgraded" adds three cheap parts, each
+ * measured in the README to matter: a pink-blob detector on the camera's 160 x 120 frame (3.3 times the detection range), a MEMS
+ * gyro (about 3 degrees a minute of drift once calibrated) and a PMW3901-type optical-flow sensor looking at the floor (true
+ * speed, about 6 % noise).
+ */
+export type RobotKit = {
+  flagDetector: number; gyro: boolean; flow: boolean;
+  /** A collision sensor: a front bumper switch (a microswitch behind the front bumper). */
+  bumper?: boolean;
+  /** Map cell size the robot can afford for its map captain, in px (8 reference, 16 for the ESP32's own RAM). */
+  mapCell?: number;
+};
+export const BASE_KIT: RobotKit = { flagDetector: 1, gyro: false, flow: false };
+export const UPGRADED_KIT: RobotKit = { flagDetector: 3.33, gyro: true, flow: true };
+/**
+ * The lean ESP32-CAM robot: only the camera, the HC-SR04 and a collision sensor (a front bumper switch), nothing added. The camera runs at
+ * QQVGA, 160 x 120 RGB565, one step above the OV2640's smallest frame: the pink-blob detector reads that frame (3.3 times the
+ * flag range of 48 x 24) and the clearance network a 48 x 24 copy shrunk from it. The map captain uses 16 px cells so its maps fit
+ * in the ESP32's own RAM. See docs/robot-upgrades.md for the budget.
+ */
+export const LEAN_KIT: RobotKit = { flagDetector: 3.33, gyro: false, flow: false, bumper: true, mapCell: 16 };
+/** Fit a robot kit to a drawn reality. */
+export function applyKit(reality: Reality, kit: RobotKit | undefined): Reality {
+  if (!kit) return reality;
+  reality.flagDetectScale = Math.max(1, Math.min(6, kit.flagDetector));
+  if (kit.flow) { reality.speedFeedback = "measured"; reality.flowNoise = 0.06; }
+  if (kit.gyro) reality.gyroDrift = 0.0016;
+  if (kit.bumper) reality.bumper = true;
+  return reality;
+}
+export function validateKit(raw: unknown): RobotKit {
+  const k = (raw ?? {}) as Partial<RobotKit>;
+  return {
+    flagDetector: typeof k.flagDetector === "number" && Number.isFinite(k.flagDetector) ? Math.max(1, Math.min(6, k.flagDetector)) : 1, gyro: k.gyro === true, flow: k.flow === true,
+    ...(k.bumper === true ? { bumper: true } : {}), ...(typeof k.mapCell === "number" ? { mapCell: k.mapCell >= 12 ? 16 : 8 } : {}),
+  };
+}
 
 /**
  * The ranges the drivetrain and camera flaws are drawn from. The defaults are plausible values; replace them with

@@ -58,12 +58,14 @@ export function validateRobotConfig(raw:unknown):RobotConfig {
   for(const [name,[min,max]]of Object.entries(bounds)){const v=c[name as keyof RobotConfig];if(typeof v!=='number'||!Number.isFinite(v)||v<min-1e-8||v>max+1e-8)throw new Error(`Invalid ${name}.`);Object.assign(result,{[name]:v});}
   if(result.wheelbase>result.length||result.wheelWidth*2>=result.width)throw new Error('Wheel spacing and width must fit the chassis.');return {...result,guard:validateGuard(c.guard),vibration:validateVibration(c.vibration)};
 }
-export type Wiring = { vibration?: number; board: "esp32-cam" | "uno"; in1: number; in2: number; in3: number; in4: number; ena: number; enb: number; trig: number; echo: number; commonGround: boolean; echoDivider: boolean; sdCard: boolean };
-export const ESP_WIRING: Wiring = { board: "esp32-cam", in1: 12, in2: 13, in3: 14, in4: 15, ena: -1, enb: -1, trig: 2, echo: 4, vibration: -1, commonGround: true, echoDivider: true, sdCard: false };
+export type Wiring = { vibration?: number;
+  /** Front bumper switch (a normally open microswitch to GND, read with the internal pull-up); -1 or absent: none. The lean Evolve robot's collision sensor. */
+  bumper?: number; board: "esp32-cam" | "uno"; in1: number; in2: number; in3: number; in4: number; ena: number; enb: number; trig: number; echo: number; commonGround: boolean; echoDivider: boolean; sdCard: boolean };
+export const ESP_WIRING: Wiring = { board: "esp32-cam", in1: 12, in2: 13, in3: 14, in4: 15, ena: -1, enb: -1, trig: 2, echo: 4, vibration: -1, bumper: -1, commonGround: true, echoDivider: true, sdCard: false };
 export const UNO_WIRING: Wiring = { ...ESP_WIRING, board: "uno", in1: 7, in2: 8, in3: 9, in4: 10, ena: 5, enb: 6, trig: 2, echo: 3, echoDivider: false };
 export function wiringIssues(w: Wiring): { errors: string[]; notes: string[] } {
   const errors: string[] = [], notes: string[] = [];
-  const used = [w.in1, w.in2, w.in3, w.in4, w.ena, w.enb, w.trig, w.echo, w.vibration ?? -1].filter(p => p >= 0);
+  const used = [w.in1, w.in2, w.in3, w.in4, w.ena, w.enb, w.trig, w.echo, w.vibration ?? -1, w.bumper ?? -1].filter(p => p >= 0);
   if ([w.in1, w.in2, w.in3, w.in4, w.trig, w.echo].some(p => p < 0)) errors.push("Motor inputs, TRIG and ECHO must be connected.");
   if (used.some(p => !Number.isInteger(p))) errors.push("Pin numbers must be integers.");
   if (new Set(used).size !== used.length) errors.push("Two signals share a GPIO.");
@@ -71,12 +73,13 @@ export function wiringIssues(w: Wiring): { errors: string[]; notes: string[] } {
   if (w.board === "esp32-cam") {
     const reserved = [0, 5, 18, 19, 21, 22, 23, 25, 26, 27, 32, 34, 35, 36, 39, 16, 17];
     if (used.some(p => reserved.includes(p))) errors.push("A selected GPIO is occupied by the AI-Thinker camera or PSRAM.");
-    if ([w.in1,w.in2,w.in3,w.in4,w.ena,w.enb,w.trig,w.echo].some(p => p>=0 && ![1, 2, 3, 4, 12, 13, 14, 15].includes(p)) || ![-1,1,2,3,4,12,13,14,15,33].includes(w.vibration??-1)) errors.push("Use an exposed spare AI-Thinker GPIO: 1, 2, 3, 4, 12–15.");
+    if ([w.in1,w.in2,w.in3,w.in4,w.ena,w.enb,w.trig,w.echo].some(p => p>=0 && ![1, 2, 3, 4, 12, 13, 14, 15].includes(p)) || ![-1,1,2,3,4,12,13,14,15,33].includes(w.vibration??-1) || ![-1,1,2,3,4,12,13,14,15,33].includes(w.bumper??-1)) errors.push("Use an exposed spare AI-Thinker GPIO: 1, 2, 3, 4, 12–15.");
     if (!w.echoDivider) errors.push("HC-SR04 ECHO is 5 V: add a divider or level shifter before the 3.3 V ESP32 input.");
     if (w.sdCard && used.some(p => [2, 4, 12, 13, 14, 15].includes(p))) errors.push("The SD interface conflicts with the selected GPIOs. Disable SD.");
     notes.push("GPIO12/2/15 are boot strap pins: verify power-up levels; GPIO12 must not be pulled high at boot.");
     if (used.includes(4)) notes.push("GPIO4 also drives the onboard flash LED. Isolate that load when using it for ECHO.");
     if (used.includes(1) || used.includes(3)) notes.push("GPIO1/3 share the programming UART; disconnect peripherals for flashing.");
+    if(w.bumper===33) notes.push("Bumper switch on GPIO33: the status-LED solder pad (the red LED is wired to it; desolder it or its resistor, or the LED lights while the bumper is pressed). With the motors on 12-15 and the sonar on 2/4 it is the only free input besides the programming UART.");
     if(w.vibration===33) notes.push("SW-420 GPIO33 requires access to the status-LED solder pad and isolation of the LED load. It is not a spare header pin.");
     notes.push("ESP32-CAM has no wheel encoders here. Speed and the map use commanded-wheel dead reckoning and can drift.");
   } else if (used.some(p => p > 19)) errors.push("UNO pins must be 0–19 (14–19 are A0–A5).");

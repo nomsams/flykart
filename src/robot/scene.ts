@@ -23,6 +23,8 @@ export class HabitatScene {
   private mission = new THREE.Group();
   private scentOverlay = new THREE.Group();
   private calibrationView = new THREE.Group();
+  /** The Evolve pilot's map-captain waypoint and goal (not seen by the robot's camera). */
+  private pilotView = new THREE.Group();
   private wheels: THREE.Object3D[] = [];
   private beam = new THREE.Group();
   private contactView = new THREE.Group();
@@ -54,7 +56,7 @@ export class HabitatScene {
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(7, 7), this.floorMaterial); floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; this.scene.add(floor);
     const grid = new THREE.GridHelper(7, 35, 0x83927c, 0x9caa92); grid.position.y = .001; const gm = grid.material as THREE.Material; gm.transparent = true; gm.opacity = .23; this.scene.add(grid);
     this.trailGeometry.setAttribute("position",new THREE.BufferAttribute(this.drivingTrail.positions,3).setUsage(THREE.DynamicDrawUsage));this.trailGeometry.setDrawRange(0,0);this.trailView.frustumCulled=false;this.scene.add(this.trailView);
-    this.scene.add(this.objects, this.robot, this.mission, this.scentOverlay, this.calibrationView, this.beam, this.selection, this.contactView, this.envelope); this.robot.userData.id="@robot";this.selection.visible = this.contactView.visible = this.envelope.visible = false;
+    this.scene.add(this.objects, this.robot, this.mission, this.scentOverlay, this.calibrationView, this.pilotView, this.beam, this.selection, this.contactView, this.envelope); this.robot.userData.id="@robot";this.selection.visible = this.contactView.visible = this.envelope.visible = false;
     this.camera.position.set(3.5, 4.8, 5.2);
     this.controls = new OrbitControls(this.camera, canvas); this.controls.target.set(0, .05, 0); this.controls.enableDamping = true; this.controls.maxPolarAngle = Math.PI / 2 - .025; this.controls.minDistance = .25; this.controls.maxDistance = 14;
     this.resizeObserver = new ResizeObserver(() => this.resize()); this.resizeObserver.observe(canvas.parentElement!); this.resize();
@@ -104,10 +106,27 @@ export class HabitatScene {
   moveBall(ball:WorldObject):void {const group=this.objects.children.find(o=>o.userData.id===ball.id);if(group){group.position.set(ball.x,0,ball.z);if(this.contactView.visible)this.rebuildContacts();}}
   rebuildMission(mission: MissionSnapshot, collected: Set<string> = new Set()): void {
     this.clear(this.mission);this.clear(this.scentOverlay);
-    for(const goal of mission.goals){if(collected.has(goal.id))continue;const group=new THREE.Group();group.userData.id=goal.id;this.mission.add(group);const cube=this.mesh(new THREE.BoxGeometry(.08,.08,.08),0xf768ce,group,goal.x,.04,goal.z);cube.rotation.y=-goal.yaw;
+    for(const goal of mission.goals){if(collected.has(goal.id))continue;const group=new THREE.Group();group.userData.id=goal.id;this.mission.add(group);
+      if(goal.style==="flag"){
+        // FlyKart Evolve's flag: #ff3399, 7.7 cm wide, from 31 to 51 cm up a thin pole. Evolve sees it the same width from every side, so it is
+        // a sleeve round the pole rather than a flat pennant (a flat one vanishes edge-on); unlit, so its pink is the same in any light.
+        this.mesh(new THREE.CylinderGeometry(.004,.004,.52,8),0xd8d8d0,group,goal.x,.26,goal.z);
+        const pennant=new THREE.Mesh(new THREE.CylinderGeometry(.0385,.0385,.193,20),new THREE.MeshBasicMaterial({color:0xff3399}));pennant.position.set(goal.x,.41,goal.z);group.add(pennant);
+      }else{const cube=this.mesh(new THREE.BoxGeometry(.08,.08,.08),0xf768ce,group,goal.x,.04,goal.z);cube.rotation.y=-goal.yaw;}
       const ring=new THREE.Mesh(new THREE.RingGeometry(goal.radius*.96,goal.radius,32),new THREE.MeshBasicMaterial({color:0xf8addf,side:THREE.DoubleSide,transparent:true,opacity:.55}));ring.rotation.x=-Math.PI/2;ring.position.set(goal.x,.003,goal.z);group.add(ring);}
     const trail=mission.trail;
     for(let i=1;i<trail.length;i++){const a=trail[i-1],b=trail[i],length=Math.hypot(b.x-a.x,b.z-a.z);if(length<.001)continue;const group=mission.settings.cue==="paint"?this.mission:this.scentOverlay;const mesh=this.mesh(new THREE.BoxGeometry(length,.002,mission.settings.width*.45),0x28c9db,group,(a.x+b.x)/2,.004,(a.z+b.z)/2);mesh.rotation.y=-Math.atan2(b.z-a.z,b.x-a.x);if(mission.settings.cue==="scent"){const material=mesh.material as THREE.MeshStandardMaterial;material.transparent=true;material.opacity=.3;}}
+  }
+  /** Where the Evolve pilot's map captain is sending the robot: the next waypoint (a small cyan ball) and the goal (a cyan ring). */
+  showPilot(waypoint:{x:number;z:number}|null,goal:{x:number;z:number}|null):void {
+    if(!this.pilotView.children.length){
+      const ball=new THREE.Mesh(new THREE.SphereGeometry(.025,12,8),new THREE.MeshBasicMaterial({color:0x2ad4e6}));ball.name="waypoint";
+      const ring=new THREE.Mesh(new THREE.RingGeometry(.07,.09,24),new THREE.MeshBasicMaterial({color:0x2ad4e6,side:THREE.DoubleSide,transparent:true,opacity:.8}));ring.rotation.x=-Math.PI/2;ring.name="goal";
+      this.pilotView.add(ball,ring);
+    }
+    const ball=this.pilotView.getObjectByName("waypoint")!,ring=this.pilotView.getObjectByName("goal")!;
+    ball.visible=!!waypoint;if(waypoint)ball.position.set(waypoint.x,.03,waypoint.z);
+    ring.visible=!!goal;if(goal)ring.position.set(goal.x,.004,goal.z);
   }
   showFeedingTrail(trail:{x:number;z:number}[]):void {
     // Keep all scent overlays outside both the raw and fly cameras.
@@ -171,13 +190,13 @@ export class HabitatScene {
     const pitch = c.cameraPitch * Math.PI / 180;
     this.eye.lookAt(this.eye.position.x + Math.cos(pose.heading) * Math.cos(pitch), this.eye.position.y - Math.sin(pitch), this.eye.position.z + Math.sin(pose.heading) * Math.cos(pitch));
   }
-  capture(width: number, height: number, enabled: boolean, noise?: NoiseSource,deliver?:(pixels:Uint8ClampedArray,dropped:boolean)=>{pixels:Uint8ClampedArray;dropped:boolean}): { planar: Float32Array; features: Float32Array; rgb: number[]; dropped: boolean } {
+  capture(width: number, height: number, enabled: boolean, noise?: NoiseSource,deliver?:(pixels:Uint8ClampedArray,dropped:boolean)=>{pixels:Uint8ClampedArray;dropped:boolean}): { planar: Float32Array; features: Float32Array; rgb: number[]; dropped: boolean; full: Uint8ClampedArray } {
     const image = this.eyeContext.createImageData(160, 120);
     if (enabled) {
-      const beamVisible = this.beam.visible, selectedVisible = this.selection.visible, robotVisible = this.robot.visible, contactsVisible = this.contactView.visible, envelopeVisible = this.envelope.visible, scentVisible=this.scentOverlay.visible,calibrationVisible=this.calibrationView.visible,trailVisible=this.trailView.visible;
-      this.beam.visible = this.selection.visible = this.robot.visible = this.contactView.visible = this.envelope.visible = this.scentOverlay.visible = this.calibrationView.visible = this.trailView.visible = false;
+      const beamVisible = this.beam.visible, selectedVisible = this.selection.visible, robotVisible = this.robot.visible, contactsVisible = this.contactView.visible, envelopeVisible = this.envelope.visible, scentVisible=this.scentOverlay.visible,calibrationVisible=this.calibrationView.visible,trailVisible=this.trailView.visible,pilotVisible=this.pilotView.visible;
+      this.beam.visible = this.selection.visible = this.robot.visible = this.contactView.visible = this.envelope.visible = this.scentOverlay.visible = this.calibrationView.visible = this.trailView.visible = this.pilotView.visible = false;
       try {this.renderer.setRenderTarget(this.target); this.renderer.render(this.scene, this.eye); this.renderer.readRenderTargetPixels(this.target, 0, 0, 160, 120, this.bytes);}
-      finally {this.renderer.setRenderTarget(null);this.beam.visible = beamVisible; this.selection.visible = selectedVisible; this.robot.visible = robotVisible;this.contactView.visible = contactsVisible; this.envelope.visible = envelopeVisible;this.scentOverlay.visible=scentVisible;this.calibrationView.visible=calibrationVisible;this.trailView.visible=trailVisible;}
+      finally {this.renderer.setRenderTarget(null);this.beam.visible = beamVisible; this.selection.visible = selectedVisible; this.robot.visible = robotVisible;this.contactView.visible = contactsVisible; this.envelope.visible = envelopeVisible;this.scentOverlay.visible=scentVisible;this.calibrationView.visible=calibrationVisible;this.trailView.visible=trailVisible;this.pilotView.visible=pilotVisible;}
       for (let y = 0; y < 120; y++) for (let x = 0; x < 160; x++) {
         const i = (y * 160 + x) * 4, source = ((119 - y) * 160 + x) * 4;
         image.data[i] = Math.round(this.bytes[source] / 255 * 31) / 31 * 255;
@@ -204,7 +223,8 @@ export class HabitatScene {
     }
     for (let cell = 0; cell < 8; cell++) for (let k = 0; k < 3; k++) features[cell * 3 + k] /= Math.max(1, counts[cell]);
     this.flyContext.imageSmoothingEnabled = false; this.flyContext.drawImage(this.tinyCanvas, 0, 0, this.flyContext.canvas.width, this.flyContext.canvas.height);
-    return { planar, features, rgb, dropped };
+    // The whole 160 x 120 RGB565-quantised frame as RGBA, for detectors that read the camera's own resolution.
+    return { planar, features, rgb, dropped, full: new Uint8ClampedArray(image.data) };
   }
   select(id: string | null): void {
     this.selectedId=id;
