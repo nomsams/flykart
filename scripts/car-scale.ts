@@ -23,6 +23,8 @@ import type { StudentJob, StudentReply } from "./student-worker";
 
 const args = process.argv.slice(2), flag = (k: string): string | undefined => args.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3);
 const workers = Number(flag("workers") ?? 4), perRound = Number(flag("drives") ?? 36), rounds = Number(flag("rounds") ?? 3), quick = args.includes("--quick"), validate = args.includes("--validate");
+// --lambdas=1e-2 forces the readout regularisation (relative to the trace); by default the best of five on held-out moments of the teacher's wheel is used.
+const LAMBDAS = (flag("lambdas") ?? "1e-5,1e-4,1e-3,1e-2,1e-1").split(",").map(Number);
 const teacherArg = flag("teacher") ?? "room", tag = flag("tag") ?? (teacherArg === "room" ? "room" : "stack");
 const sizes = (flag("sizes") ?? "48,96,192,384,768,1536").split(",").map(Number);
 mkdirSync("runs/car/scale", { recursive: true });
@@ -112,7 +114,7 @@ function error(w: Float64Array[], s: Sums, N: number): number {
 function fit(train: Sums, valid: Sums, N: number): { w: Float64Array[]; lambda: number; mse: number; r2: number } {
   const scale = trace(train.A, N);
   let best: { w: Float64Array[]; lambda: number; mse: number } | null = null;
-  for (const rel of [1e-5, 1e-4, 1e-3, 1e-2, 1e-1]) {
+  for (const rel of LAMBDAS) {
     const w: Float64Array[] = [];
     for (let o = 0; o < 4; o += 1) { const x = solve(train.A, N, rel * scale, train.B.subarray(o * N, (o + 1) * N)); if (!x) break; w.push(x); }
     if (w.length < 4) continue;
