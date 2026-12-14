@@ -6,6 +6,8 @@ FlyKart is a small original racing environment for experimenting with fly-inspir
 
 The companion [machine-learning compendium](https://nomsams.github.io/flykart/machine-learning.html) covers biophysics, neural-network topologies, connectomes, linear algebra, LLMs, CUDA, YOLO, distillation, LoRA, neuroevolution, interactive labs, optimization, and real-world AI deployment.
 
+[The car guide](https://nomsams.github.io/flykart/car-guide.html) explains the robot car for beginners: what the 48-neuron brain perceives, how it is trained, what was tested in simulation, and what is still missing (build notes: [docs/car-build.md](docs/car-build.md)).
+
 ## The compendium's guided route and brain inspector
 
 [`public/machine-learning.html`](public/machine-learning.html) opens with a fourteen-chapter guided route that follows one question, *which parts of a neuron must the kart keep?*, from a living cell (Hodgkin–Huxley) through LIF, the artificial neuron, spiking networks, learning, and hardware, to the real 17 → 48 → 4 FlyKart controller. Each chapter is split into lettered parts, carries interactive labs, and ends with a "kept / dropped / price" ledger; a sticky bar shows the current chapter and part, and a route map at the top links every part and lab.

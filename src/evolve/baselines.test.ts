@@ -15,7 +15,7 @@ describe("scripted reference drivers", () => {
   }, 60000);
 
   it("order as expected on a cluttered stage on the raw senses: searching beats turning and driving", () => {
-    expect(STAGES.length).toBe(8);
+    expect(STAGES.length).toBe(9);
     const spinner = reachOf("spinner", 1, 12, 9100, false), explorer = reachOf("explorer", 1, 12, 9100, false);
     expect(explorer).toBeGreaterThan(spinner + 0.1);
   }, 120000);

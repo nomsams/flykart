@@ -1,13 +1,14 @@
 // Stages of the curriculum, how trial batteries are drawn from them, and how one trial is run and scored.
 import { SpikingNetwork, type BrainSnapshot } from "../core";
 import { mulberry32 } from "../vision/rng";
-import { runEpisode, type EpisodeResult } from "./drive";
+import { runEpisode, type EpisodeResult, type EpisodeOptions } from "./drive";
 import { BASE_OBJECTIVE, NO_TRAITS, creditedGoals, episodeDescriptor, episodeTraits, overseer, scoreEpisode, type Objective, type Traits } from "./objective";
-import { applyKit, sampleReality, UPGRADED_KIT, type Reality, type RobotKit } from "./reality";
+import { applyKit, changeBody, sampleReality, SENSOR_KIT, UPGRADED_KIT, varyBody, type Reality, type RobotKit } from "./reality";
 import { waypointCourse } from "./courses";
 import { runLife, type LifeSpec } from "./life";
 import { DEFAULT_MAP_CAPTAIN } from "./map-captain";
 import { runScreen } from "./screen";
+import { simulatedCalibration } from "./calibration-sim";
 import { buildScenario, type ScenarioSpec } from "./scenario";
 import { DEFAULT_RANGES, type RealityRanges } from "./reality";
 import type { HabitatKind } from "./habitats";
@@ -34,6 +35,8 @@ export type StageDef = {
   kit?: RobotKit;
   /** Front-end settings this stage needs on top of the run's (always given, even with the memory switched off). */
   memory?: Partial<SenseMemoryOptions>;
+  /** Every trial gets a body of its own (reality.ts, varyBody) with this spread; absent or 0: the nominal body. */
+  body?: number;
   /** For a life: trials per life and where the flags stand. The clock per trial is `maxTicks`. */
   life?: Omit<LifeSpec, "maxTicks">;
 };
@@ -56,6 +59,9 @@ export const STAGES: StageDef[] = [
   { id: "life", title: "8 · Living in one place", blurb: "Three trials from the same dock, one flag each, five minutes each, with the upgraded robot (sharp flag detector, gyro, optical flow) and the map captain keeping its map.",
     habitat: "mixed", difficulty: [0.4, 0.9], goals: 1, minPath: 100, maxPath: 460, maxTicks: 9000, severity: [0.4, 1.3], speedFeedback: "measured", mastery: 0.9, kind: "life",
     kit: UPGRADED_KIT, memory: { escape: true, mapCaptain: { ...DEFAULT_MAP_CAPTAIN, keepMap: true } }, life: { trials: 3, placement: "favourite" } },
+  { id: "forest", title: "9 · The forest, in a body it has never met", blurb: "Trunks, fallen branches, mud and things that walk. Camera, sonar, forward laser and gyro; a different weight, motors and steering every trial, calibrated once against a wall.",
+    habitat: "forest", difficulty: [0.3, 0.8], goals: 2, minPath: 100, maxPath: 420, maxTicks: 2700, severity: [0.5, 1.2], speedFeedback: "command", mastery: 0.6,
+    kit: SENSOR_KIT, memory: { body: { adapt: true } }, body: 1 },
 ];
 
 export type CaseSpec = {
@@ -72,7 +78,9 @@ export type CaseSpec = {
   /** Give the brain the short-term memory of sense-memory.ts (a remembered flag, covered ground, a back-out reflex). */
   senseMemory?: boolean | SenseMemoryOptions;
   /** Driver school: the flag's direction is handed to the brain as a captain would (see drive.ts); never used in exams. */
-  guided?: boolean;
+  guided?: boolean | "own" | "heading";
+  /** With guided "heading": the compass and gyro the bearing comes from (drive.ts). */
+  compass?: import("./drive").CompassOptions;
   /** Run this genetic screen instead of a scored trial (see screen.ts). */
   screen?: import("./screen").ScreenKind;
   /** The seed this case was drawn with (so a hard case can be drawn again). */
@@ -81,12 +89,26 @@ export type CaseSpec = {
   realityRanges?: RealityRanges;
   /** What the robot carries (the run's setting; a stage may override it). Absent: as built. */
   kit?: RobotKit;
+  /** Overrides the stage's body spread (0 = the nominal body), and whether the calibration routine is run first (default yes). */
+  body?: number; calibrate?: boolean;
+  /** Run this trial as a waypoint course (driver school) in this stage's place, with this stage's robot. */
+  course?: boolean;
+  /** The body changes in the middle of the trial (reality.ts, changeBody). */
+  change?: boolean;
+  /** Experiments: motor commands arrive this many ticks late; the camera delivers a frame every this many ticks. */
+  delayTicks?: number; camEvery?: number;
+  /** Seconds without new ground, approach or flag after which a trial is called off (default 25; 0 = never). */
+  stall?: number;
 };
 
 export type CaseOutcome = {
+  /** Why a single trial ended: goals, timeout, pinned, stall, idle or crash. */
+  endedBy?: string;
   stage: number; score: number; traits: Traits; descriptor: number[];
   goals: number; goalTarget: number; ticks: number; crashed: boolean; collisions: number; pain: number;
   reachFrac: number; kind: HabitatKind; trace?: number[]; goalsAt?: { x: number; y: number }[];
+  /** The tick at which each flag was reached, in order (single trials only). */
+  goalTicks?: number[];
   /** The overseer's findings: share of time reversing, share of time along walls, seconds pinned, and times it got out of a pin. */
   watch?: { reverse: number; wall: number; pinSeconds: number; recoveries: number };
   /** Present when the case was a genetic screen. */
@@ -172,25 +194,37 @@ export function runCase(snapshot: BrainSnapshot, spec: CaseSpec): CaseOutcome {
 }
 
 /** A case driven by any controller with a brain's step/reset (a brain, or a scripted driver for the baselines). */
-export function runCaseWith(brain: SpikingNetwork, spec: CaseSpec): CaseOutcome {
+export function runCaseWith(brain: SpikingNetwork, spec: CaseSpec, watch?: { after?: EpisodeOptions["after"]; observe?: EpisodeOptions["observe"] }): CaseOutcome {
   const stage = STAGES[spec.stage], kind = stage?.kind ?? "search", kit = spec.kit ?? stage?.kit;
   const base = buildScenario(spec.scenario);
   const realityOf = (salt: number): Reality => {
     const reality = applyKit(sampleReality(mulberry32(salt === 0 ? hash(spec.seed, 4) : hash(spec.seed, 4, salt)), spec.severity, spec.speedFeedback, spec.realityRanges ?? DEFAULT_RANGES), kit);
     if (spec.rayStepDeg && spec.rayStepDeg !== 2) reality.sonar = { ...reality.sonar, rayStepDeg: spec.rayStepDeg };
+    const spread = spec.body ?? stage?.body ?? 0;
+    if (spread > 0) varyBody(reality, mulberry32(hash(spec.seed, 8)), spread);
+    if (spec.change) changeBody(reality, mulberry32(hash(spec.seed, 16)));
+    if (spec.camEvery) reality.camEvery = spec.camEvery;
+    if (reality.laser || reality.imu) {
+      // Daylight shortens the laser's reach and rough ground shakes the gyro.
+      const outdoors = mulberry32(hash(spec.seed, 12));
+      reality.sun = base.kind === "apartment" ? 0 : outdoors() * (base.kind === "forest" ? 0.5 : 0.8);
+      reality.rough = base.kind === "forest" ? 0.6 + 0.4 * outdoors() : base.kind === "apartment" ? 0 : 0.3;
+    }
     return reality;
   };
   const memory = memoryOf(spec, stage, kit);
+  if (memory && memory.body && spec.calibrate !== false && !memory.body.calibration) memory.body = { ...memory.body, calibration: simulatedCalibration(realityOf(0), spec.seed) };
   if (kind === "life") {
     const results = runLife(brain, base, { trials: stage.life?.trials ?? 3, maxTicks: stage.maxTicks, placement: stage.life?.placement ?? "favourite" }, spec.seed, new SenseMemory(memory || DEFAULT_SENSE_MEMORY), (t) => realityOf(t + 1), { trace: spec.trace });
     return lifeOutcome(spec, results, base.kind);
   }
-  const scenario = kind === "school" ? waypointCourse(base, spec.seed) ?? base : base;
-  const result: EpisodeResult = runEpisode(brain, scenario, realityOf(0), { seed: spec.seed, trace: spec.trace, memory, guided: spec.guided || kind === "school", ...(kind === "school" ? { stallCutoffSeconds: 0 } : {}) });
+  const school = kind === "school" || spec.course === true;
+  const scenario = school ? waypointCourse(base, spec.seed) ?? base : base;
+  const result: EpisodeResult = runEpisode(brain, scenario, realityOf(0), { seed: spec.seed, trace: spec.trace, memory, guided: spec.guided || school, ...(spec.compass ? { compass: spec.compass } : {}), ...(school ? { stallCutoffSeconds: 0 } : spec.stall !== undefined ? { stallCutoffSeconds: spec.stall } : {}), ...(watch?.after ? { after: watch.after } : {}), ...(watch?.observe ? { observe: watch.observe } : {}), ...(spec.delayTicks ? { delayTicks: spec.delayTicks } : {}) });
   return {
     stage: spec.stage, score: scoreEpisode(result, spec.objective), traits: episodeTraits(result), descriptor: episodeDescriptor(result),
-    goals: result.goals, goalTarget: result.goalTarget, ticks: result.ticks, crashed: result.crashed, collisions: result.collisions, pain: result.pain,
-    reachFrac: creditedGoals(result) / Math.max(1, result.goalTarget), kind: scenario.kind, trace: result.trace, goalsAt: result.goalsAt,
+    goals: result.goals, goalTarget: result.goalTarget, ticks: result.ticks, crashed: result.crashed, collisions: result.collisions, pain: result.pain, endedBy: result.endedBy ?? (result.crashed ? "crash" : result.goals >= result.goalTarget ? "goals" : "timeout"),
+    reachFrac: creditedGoals(result) / Math.max(1, result.goalTarget), kind: scenario.kind, trace: result.trace, goalsAt: result.goalsAt, goalTicks: result.goalTicks,
     watch: (() => { const w = overseer(result); return { reverse: w.reverse, wall: w.wall, pinSeconds: w.pinSeconds, recoveries: result.recoveries }; })(),
   };
 }
@@ -220,6 +254,10 @@ export function memoryOf(spec: Pick<CaseSpec, "senseMemory">, stage: StageDef | 
   if (merged.mapCaptain) merged.mapCaptain = { ...merged.mapCaptain, detector: kit?.flagDetector ?? 1, ...(kit?.mapCell ? { cell: kit.mapCell } : {}) };
   // The escape turn only for a robot that measures its speed: without that it ended pinned far more often (lean robot, stages 5-6: 13 % of flags with it, 57 % without).
   if (merged.escape && !(kit?.flow)) merged.escape = false;
+  // The body layer belongs to a robot with the laser or the gyro. A run's own settings of it win over the stage's (experiments).
+  // The car gets out of a jam by its own path and a spin (measured: runs ending trapped fell from 4-8 % to 0-2 %).
+  if (kit?.car && merged.unstick === undefined) merged.unstick = "pivot";
+  if (kit?.laser || kit?.imu) merged.body = { adapt: true, ...(kit.car ? { car: true } : {}), ...(merged.body ?? {}), ...(run?.body ?? {}) }; else delete merged.body;
   return merged;
 }
 

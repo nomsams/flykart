@@ -20,6 +20,8 @@ export class SolidIndex {
   private readonly grid: number[][]; private readonly cells: number; private readonly origin: number;
   private readonly movables: { index: number; obstacle: Obstacle }[] = [];
   private stamp: Int32Array = new Int32Array(0); private tick = 0;
+  /** How bright each solid is to a laser, 0 (black) to 1 (white). */
+  private reflect: number[] = [];
   private readonly hits: number[] = [];
   static readonly COLLIDES = 1; static readonly OPAQUE = 2; static readonly WATER = 4;
 
@@ -43,6 +45,7 @@ export class SolidIndex {
         if (!flags) continue;
         if (p.shape === "cyl") this.push(0, p.x, p.y, p.halfLength, 0, 0, flags, p.z0, p.z1, thick, random, false);
         else this.push(1, p.x, p.y, p.halfLength, p.halfWidth, p.heading ?? 0, flags, p.z0, p.z1, thick, random, false);
+        if (p.color) this.reflect[this.x.length - 1] = 0.299 * p.color[0] + 0.587 * p.color[1] + 0.114 * p.color[2];
       }
       return;
     }
@@ -55,9 +58,11 @@ export class SolidIndex {
       } else this.push(1, o.x, o.y, o.radius, o.radius * 0.65, 0, SolidIndex.COLLIDES | SolidIndex.OPAQUE, 0, o.height, o.radius * 1.3, random, false);
       return;
     }
-    const isMovable = movable(o);
+    const isMovable = movable(o) || Boolean(o.walk);
     this.push(0, o.x, o.y, o.radius, 0, 0, SolidIndex.COLLIDES | SolidIndex.OPAQUE, 0, o.height, o.radius * 2, random, isMovable);
     if (isMovable) this.movables.push({ index: this.x.length - 1, obstacle: o });
+    // A coat or a pair of trousers can be pale or black.
+    if (o.walk) this.reflect[this.x.length - 1] = 0.15 + 0.7 * o.tone;
   }
 
   private push(kind: number, x: number, y: number, a: number, b: number, heading: number, flags: number, z0: number, z1: number, thick: number, random: Random, dynamic: boolean): void {
@@ -75,7 +80,7 @@ export class SolidIndex {
   /** Candidate solids whose bounding circle comes within `range` of (x, y). The result array is reused. */
   collect(x: number, y: number, range: number, mask: number): number[] {
     const hits = this.hits; hits.length = 0; this.tick += 1;
-    for (const m of this.movables) { m.obstacle.x !== this.x[m.index] && (this.x[m.index] = m.obstacle.x, this.y[m.index] = m.obstacle.y); }
+    for (const m of this.movables) { this.x[m.index] = m.obstacle.x; this.y[m.index] = m.obstacle.y; }
     const x0 = Math.max(0, Math.floor((x - range - this.origin) / CELL)), x1 = Math.min(this.cells - 1, Math.floor((x + range - this.origin) / CELL));
     const y0 = Math.max(0, Math.floor((y - range - this.origin) / CELL)), y1 = Math.min(this.cells - 1, Math.floor((y + range - this.origin) / CELL));
     for (let cy = y0; cy <= y1; cy += 1) for (let cx = x0; cx <= x1; cx += 1) {
@@ -122,6 +127,42 @@ export class SolidIndex {
       best = this.circleHit(this.x[i] + lx * c - ly * s, this.y[i] + lx * s + ly * c, KART_RADIUS, x, y, dx, dy, best);
     }
     return best;
+  }
+
+  /**
+   * What a laser meets along a thin ray at `height`: the distance to the surface itself (not grown by the kart's body), how
+   * bright it is, and whether it moves. Ponds let it pass, and so does anything lower or higher than the ray.
+   */
+  beam(x: number, y: number, angle: number, height: number, maxRange: number, candidates: number[]): { range: number; reflect: number; moving: boolean } {
+    const dx = Math.cos(angle), dy = Math.sin(angle);
+    let best = maxRange, found = -1;
+    for (const i of candidates) {
+      if (this.flags[i] & SolidIndex.WATER || height < this.z0[i] || height > this.z1[i]) continue;
+      const fx = this.x[i] - x, fy = this.y[i] - y, along = fx * dx + fy * dy, reach = this.bound[i];
+      if (along < -reach || along - reach > best || fx * fx + fy * fy - along * along > reach * reach) continue;
+      let hit = best;
+      if (this.kind[i] === 0) hit = this.circleHit(this.x[i], this.y[i], this.a[i], x, y, dx, dy, best);
+      else {
+        const c = this.cs[i], s = this.sn[i], rx = x - this.x[i], ry = y - this.y[i];
+        const ox = rx * c + ry * s, oy = -rx * s + ry * c, ldx = dx * c + dy * s, ldy = -dx * s + dy * c;
+        let lo = 0, hi = best, miss = false;
+        for (let axis = 0; axis < 2; axis += 1) {
+          const at = axis === 0 ? ox : oy, dir = axis === 0 ? ldx : ldy, size = axis === 0 ? this.a[i] : this.b[i];
+          if (Math.abs(dir) < 1e-9) { if (Math.abs(at) > size) { miss = true; break; } continue; }
+          const t1 = (-size - at) / dir, t2 = (size - at) / dir;
+          lo = Math.max(lo, Math.min(t1, t2)); hi = Math.min(hi, Math.max(t1, t2));
+        }
+        if (!miss && lo <= hi) hit = Math.min(best, lo);
+      }
+      if (hit < best) { best = hit; found = i; }
+    }
+    // The edge of the world: a house wall, or a low fence or kerb that stands higher than the sensor.
+    const face = this.world.half - 1.5, wall = this.world.boundary === "wall";
+    let edge = Infinity;
+    if (dx > 1e-9) edge = Math.min(edge, (face - x) / dx); else if (dx < -1e-9) edge = Math.min(edge, (-face - x) / dx);
+    if (dy > 1e-9) edge = Math.min(edge, (face - y) / dy); else if (dy < -1e-9) edge = Math.min(edge, (-face - y) / dy);
+    if (edge >= 0 && edge < best) return { range: edge, reflect: wall ? 0.8 : 0.4, moving: false };
+    return { range: best, reflect: found < 0 ? 0 : this.reflect[found] ?? 0.45, moving: found >= 0 && this.movables.some((m) => m.index === found) };
   }
 
   /** Is solid `i` seen by the camera at this range? Thin or far things fade; `u` is fixed per solid, so they do not flicker. */

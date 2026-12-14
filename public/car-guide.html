@@ -1,0 +1,630 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fly Lab Car Guide</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;1,7..72,400&family=IBM+Plex+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="car-guide.css">
+</head>
+<body>
+<div class="wrap">
+<aside class="rail" aria-label="Guide navigation">
+  <div class="score" aria-live="polite">
+    <b class="h">Scoreboard</b>
+    <div class="num" id="sb-num">–</div>
+    <div class="what" id="sb-what">Nothing driven yet. First, the car.</div>
+    <div class="meter"><i id="sb-bar" style="width:0%"></i></div>
+    <div class="ticks"><span>0</span><span>share of flags reached</span><span>100</span></div>
+  </div>
+  <nav class="toc" aria-label="Chapters">
+    <b class="h">Contents</b>
+    <a href="#start" class="here"><small>00</small>Start here</a>
+    <a href="#car"><small>01</small>The car</a>
+    <a href="#senses"><small>02</small>What it perceives</a>
+    <a href="#neuron"><small>03</small>One spiking neuron</a>
+    <a href="#brain"><small>04</small>Forty-eight of them</a>
+    <a href="#drive"><small>05</small>Watch it drive</a>
+    <a href="#training"><small>06</small>How brains are trained</a>
+    <a href="#luck"><small>07</small>Better, or lucky?</a>
+    <a href="#sensors"><small>08</small>Do the sensors help?</a>
+    <a href="#lost"><small>09</small>Getting lost, and parking</a>
+    <a href="#ceiling"><small>10</small>Looking up</a>
+    <a href="#memory"><small>11</small>Short and long memory</a>
+    <a href="#tricks"><small>12</small>Many flies, brain surgery</a>
+    <a href="#small"><small>13</small>Small brains, slow links</a>
+    <a href="#route"><small>14</small>The maze fly's memory</a>
+    <a href="#others"><small>15</small>What others found</a>
+    <a href="#notebook"><small>16</small>Lab notebook</a>
+    <a href="#short"><small>17</small>Shortcomings</a>
+    <a href="#words"><small>18</small>Words and a quiz</a>
+  </nav>
+</aside>
+
+<main>
+<details class="mtoc"><summary>Chapters</summary>
+  <a href="#car"><small>01</small>The car</a><a href="#senses"><small>02</small>What it perceives</a><a href="#neuron"><small>03</small>One spiking neuron</a><a href="#brain"><small>04</small>Forty-eight of them</a><a href="#drive"><small>05</small>Watch it drive</a><a href="#training"><small>06</small>Training</a><a href="#luck"><small>07</small>Better, or lucky?</a><a href="#sensors"><small>08</small>Sensors</a><a href="#lost"><small>09</small>Getting lost</a><a href="#ceiling"><small>10</small>Looking up</a><a href="#memory"><small>11</small>Memory</a><a href="#tricks"><small>12</small>Tricks</a><a href="#small"><small>13</small>Small and slow</a><a href="#route"><small>14</small>Route memory</a><a href="#others"><small>15</small>Others</a><a href="#notebook"><small>16</small>Lab notebook</a><a href="#short"><small>17</small>Shortcomings</a><a href="#words"><small>18</small>Words and quiz</a>
+</details>
+
+<header class="hero" id="start">
+  <div class="kicker">Fly Lab · The car guide</div>
+  <h1>A fly-sized brain behind the wheel</h1>
+  <p class="bigq">Can a brain of 48 neurons drive a toy car to a flag, keep from getting stuck, and back itself into its charger?</p>
+  <p class="lede">This is the third Fly Lab guide. The <a href="https://nomsams.github.io/flyfy/guide.html">first</a> taught a simulated fly faces, the <a href="https://nomsams.github.io/flyfy/maze-guide.html">second</a> flew it through a maze. Here the fly gets wheels.</p>
+  <div class="facts"><span>48 spiking neurons</span><span>3,456 numbers in the brain</span><span>camera + sonar + laser + gyro</span><span>plus an idea: a second camera looking up</span><span>about 137,000 simulated drives</span><span>0 drives on a real car</span></div>
+  <div class="side remember"><b class="t">The short version</b><ul>
+    <li>A 48-neuron brain (3,456 numbers) drives a simulated car to flags 69% of the time on 480 fresh drives. A hand-written driver of the same kind did a little worse when we tried it early on.</li>
+    <li>The gyro matters a great deal (chapter 8). The laser is a fine second opinion but did not beat the sonar. Moving commands over radio costs points quickly (chapter 13): put the brain on the car.</li>
+    <li>Most clever tricks did not survive a second look (chapters 7, 11, 12). A noticeable few points came from tuning 23 volume knobs.</li>
+    <li>A camera looking at a bare concrete ceiling could keep the car's position to about 10 to 20 cm from a known start, and not find it from nowhere (chapter 10).</li>
+    <li>Nothing here has run on a real car.</li>
+  </ul></div>
+  <h3>How to read this guide</h3>
+  <div class="paths">
+    <a href="#drive"><small>5 minutes</small><b>Just the story</b><span>Read the short version, then the "Where this leaves us" box at the end of each chapter.</span></a>
+    <a href="#senses"><small>20 minutes</small><b>Play along</b><span>Every chapter with a widget lets you poke the real brain. Guess first where asked.</span></a>
+    <a href="#notebook"><small>Deeper</small><b>Check the numbers</b><span>Chapter 16 lists every test, how many drives it used and the command that repeats it.</span></a>
+  </div>
+  <div class="side warn"><b class="t">Before you believe anything</b>Every score here comes from a computer simulation. The camera in it reports distances with some noise added; a real camera in your room will do worse, by an amount nobody has measured. The little rooms drawn in this page are simpler still: they are for understanding, not for measuring.</div>
+</header>
+
+<section class="ch" id="car">
+  <div class="kicker">Chapter 1</div>
+  <h2>The car</h2>
+  <p class="question">What is the thing we are trying to teach?</p>
+  <p>A small two-motor car, about 26 by 17 cm. Left and right wheels are driven separately, so it can turn on the spot. An ESP32-CAM is its eye. In the simulator it moves at up to 33 cm a second (a guess; measure yours).</p>
+  <div class="tbl"><table>
+    <tr><th>Part</th><th>What it is</th><th>What it tells the car</th></tr>
+    <tr><td>Camera</td><td>ESP32-CAM</td><td>How close things are in 9 directions, the floor type, and where a pink flag is</td></tr>
+    <tr><td>Sonar</td><td>HC-SR04</td><td>One distance straight ahead, from a wide cone of sound</td></tr>
+    <tr><td>Laser</td><td>time-of-flight module</td><td>One distance straight ahead, from a narrow beam of light</td></tr>
+    <tr><td>Gyro + accelerometer</td><td>BMI160</td><td>How fast it is turning, and when something hits it</td></tr>
+  </table></div>
+  <p>The job is a treasure hunt: find pink flags in a room or a forest it has never seen, without getting wedged. A <b>planner</b> may also name a place to go. When the battery is low it should reverse into its charging bay, ending with the camera facing out.</p>
+  <div class="side tip"><b class="t">A word you will meet a lot</b><b>A drive</b> is one try: the car starts somewhere in a fresh simulated place and has up to 100 seconds to reach its flags. "Flags reached 69%" means 69% of all the flags in all those drives were reached.</div>
+  <div class="leaves"><span class="n">4</span><b>Where this leaves us</b><div>Four sensors, two motors and a very small budget for thinking. Next: which of those sensors the brain can actually hear.</div></div>
+</section>
+
+<section class="ch" id="senses">
+  <div class="kicker">Chapter 2</div>
+  <h2>What the car perceives</h2>
+  <p class="question">Does the brain even notice every sensor?</p>
+  <p>The brain does not see pictures or sensor readings. It gets a list of <b>19 numbers</b>, thirty times a second. Software in front of the brain (the "front end") turns the hardware into that list. Move the car and watch the list change. The tag on the right says how strongly the brain is wired to each number.</p>
+  <div class="widget" id="w-senses">
+    <div class="wh"><h4>Nineteen numbers</h4><span>drag the car · shift-click to point it</span></div>
+    <div class="rowc">
+      <div class="mapbox"><canvas class="w3" aria-label="A room with the car and its nine view directions"></canvas>
+        <div class="controls"><label>Turn the car<input type="range" min="-180" max="180" value="0"></label><label class="switch-row"><input type="checkbox" class="sonar" checked> sonar plugged in</label></div></div>
+      <div class="side-panel list"></div>
+    </div>
+  </div>
+  <p>Look at what is tagged <i>deaf</i> and <i>faint</i>. This brain barely listens to the far-left and far-right views, ignores the floor type and the flag's size, and takes in mainly two views just beside straight ahead, the sonar, the flag's direction, and "which way is most open" (a number the front end works out from all nine views).</p>
+  <h3>And the laser and gyro?</h3>
+  <p>Neither has a number of its own. <span class="tag part">laser: indirectly</span> If the laser sees something closer than the camera does, the front end overwrites the camera's "ahead" numbers. <span class="tag no">gyro: never</span> The gyro is used by the software around the brain: remembering where a flag was, building a map, spinning out of a jam, and parking.</p>
+  <div class="leaves"><span class="n">19</span><b>Where this leaves us</b><div>The brain's whole world is 19 numbers. A new sensor only matters if something turns it into one of them, or if the software around the brain uses it.</div></div>
+</section>
+
+<section class="ch" id="neuron">
+  <div class="kicker">Chapter 3</div>
+  <h2>One spiking neuron</h2>
+  <p class="question">What is a single brain cell here?</p>
+  <p>A <b>spiking neuron</b> works like a leaky bucket. Input pours in, some leaks out, and when the level passes a line the neuron fires a spike and empties. That is all of it:</p>
+  <pre class="cmd">level = level × 0.86  +  input × 0.22
+if level &gt; 0.42:  spike, and level = 0</pre>
+  <p>Because the level carries over from one tick to the next, a neuron has a very short memory of its own: about a fifth of a second.</p>
+  <div class="widget" id="w-neuron">
+    <div class="wh"><h4>Pour in some current</h4><span>this is the exact rule the car uses</span></div>
+    <div class="controls"><label>Input <output class="inv"></output><input type="range" class="in" min="-0.2" max="1" step="0.01" value="0.35"></label><label>How much stays each tick <output class="leakv"></output><input type="range" class="leak" min="0.3" max="0.99" step="0.01" value="0.86"></label></div>
+    <canvas class="chart" aria-label="The neuron's level over time"></canvas>
+    <div class="readout"></div>
+  </div>
+  <div class="side tech"><b class="t">Why not an ordinary neural network?</b>Ordinary artificial neurons pass on a number; spiking ones pass on a yes or no. That can save power on special chips. It does not make them better at driving: a <a href="https://odr.chalmers.se/bitstreams/3dca0773-f707-47f0-b489-2204c6c4533d/download">2020 thesis at Chalmers</a> found ordinary networks did better than spiking ones on navigation tasks. We use spiking neurons because the project is about fly-like brains.</div>
+  <div class="leaves"><span class="n">0.2s</span><b>Where this leaves us</b><div>One neuron remembers for a blink. Anything longer has to come from neurons feeding each other, or from software outside the brain.</div></div>
+</section>
+
+<section class="ch" id="brain">
+  <div class="kicker">Chapter 4</div>
+  <h2>Forty-eight of them</h2>
+  <p class="question">How big is the brain, and what does it do with the 19 numbers?</p>
+  <p>Three layers. The 19 numbers feed <b>48 neurons</b>; every one of those also listens to the other 48; and 4 outputs (steer, forward, brake, reverse) listen to the 48.</p>
+  <div class="tbl"><table>
+    <tr><th>Connections</th><th>Count</th></tr>
+    <tr><td>19 inputs → 48 neurons</td><td class="n">912</td></tr>
+    <tr><td>48 neurons → 48 neurons</td><td class="n">2,304</td></tr>
+    <tr><td>48 neurons → 4 outputs</td><td class="n">192</td></tr>
+    <tr><td>a resting push for each neuron</td><td class="n">48</td></tr>
+    <tr><td><b>Total numbers to learn</b></td><td class="n"><b>3,456</b></td></tr>
+  </table></div>
+  <p>For scale: a real fruit fly has about 100,000 neurons, and your phone's face unlock uses millions of numbers. Below is the car's actual brain. Make something appear on its left and see what it decides. Click a row to cut that neuron out.</p>
+  <div class="widget" id="w-brain">
+    <div class="wh"><h4>The car's brain, live</h4><span>each row is a neuron · each dash is a spike · click a row to cut it</span></div>
+    <div class="controls">
+      <label>Flag direction <output></output><input type="range" class="flag" min="-0.4" max="0.4" step="0.02" value="0"></label>
+      <label>Thing on the left <output></output><input type="range" class="left" min="0" max="1" step="0.02" value="0.1"></label>
+      <label>Thing on the right <output></output><input type="range" class="right" min="0" max="1" step="0.02" value="0.1"></label>
+      <label>Sonar closeness <output></output><input type="range" class="sonar" min="0" max="1" step="0.02" value="0"></label>
+    </div>
+    <canvas class="chart" aria-label="Spikes of the 48 neurons over time"></canvas>
+    <div class="where outs"></div>
+    <div><button class="btn restore">Put all neurons back</button></div>
+  </div>
+  <div class="leaves"><span class="n">48</span><b>Where this leaves us</b><div>The whole brain is 3,456 numbers, about the size of a short text file. "Training" means finding good values for them.</div></div>
+</section>
+
+<section class="ch" id="drive">
+  <div class="kicker">Chapter 5</div>
+  <h2>Watch it drive</h2>
+  <p class="question">What does 48 neurons' worth of driving look like?</p>
+  <p>Here the real brain drives a small practice room. Click the floor to drop a crate (or click a thing to remove it), shift-click to move the flag, and switch senses off. The only help it gets is a two-second memory of a flag that left its view and a reflex that backs out when it is nose to a wall.</p>
+  <div class="widget" id="w-drive">
+    <div class="wh"><h4>Practice room</h4><span>click: add or remove · shift-click: move the flag</span></div>
+    <canvas class="w3" aria-label="The car driving in a practice room"></canvas>
+    <div class="status"></div>
+    <div class="seg"><button class="go">Pause</button><button class="again">Same room again</button><button class="new">New room</button></div>
+    <div class="controls"><label class="switch-row"><input type="checkbox" class="sonar" checked> sonar</label><label class="switch-row"><input type="checkbox" class="memory" checked> remembers a lost flag</label></div>
+  </div>
+  <p>In the real simulator the car also has a <b>captain</b>: software that keeps a map and, when no flag is in view, hands the brain a direction to explore. The brain steers and dodges; the captain decides where to look next.</p>
+  <div class="side remember"><b class="t">How good is that?</b>On 480 unseen drives the full car reached <b>69% of flags</b>. For comparison, a short hand-written program that explores and dodges reached 63%, and a hand-written "teacher" 45% (an early comparison, not re-run on these 480 drives). The little brain is better than the hand-written drivers, but not by a mile.</div>
+</section>
+
+<section class="ch" id="training" data-score="71" data-what="The room brain on 480 unseen drives after a night's competition: no trained branch clearly beat it.">
+  <div class="kicker">Chapter 6</div>
+  <h2>How brains are trained</h2>
+  <p class="question">Where do 3,456 good numbers come from?</p>
+  <p>Nobody types them in. This project uses three methods:</p>
+  <ol>
+    <li><b>Copy a teacher.</b> A hand-written driver shows what to do and the brain's outputs are nudged to match. Quick, but it cannot get much better than the teacher.</li>
+    <li><b>Evolution.</b> Make many slightly changed copies, drive them all, keep the best, repeat. No maths about <i>why</i> a copy was better is needed. An <b>evolution strategy</b> is the careful version: each step it moves the brain toward the average of the changes that helped.</li>
+    <li><b>Grafting.</b> Put two or three trained brains side by side as one bigger brain and let evolution decide how loudly each speaks.</li>
+  </ol>
+  <p>Your room brain's file does not record its own history, so we cannot say which recipe produced it. We took it as the best starting point we had.</p>
+  <h3>Train one yourself</h3>
+  <p>This runs a real evolution strategy in your browser. To keep it quick it only turns four "volume knobs" on the brain: how loudly it hears some senses, and how hard it pushes forward. Try it with 1 practice room per copy, then with 6, and compare the exam.</p>
+  <div class="widget" id="w-train">
+    <div class="wh"><h4>Ten generations of twelve</h4><span>then an exam in 60 rooms it never saw</span></div>
+    <div class="controls"><label>Practice rooms per copy <output class="roomsv">4</output><input type="range" class="rooms" min="1" max="8" value="4"></label></div>
+    <div><button class="btn primary go">Start training</button></div>
+    <div class="prog"><i></i></div>
+    <canvas class="chart" aria-label="Best score per generation"></canvas>
+    <div class="readout">Press the button. It takes well under a minute.</div>
+  </div>
+  <div class="side warn"><b class="t">The trap in that widget</b>The training curve is measured on the training rooms, so it usually looks better than the exam. Only the exam counts.</div>
+  <h3>The night of training</h3>
+  <p>The laptop trained four branches for six and a half hours: your room brain (28 generations), a racing brain from the repo (332), three brains grafted into one of 144 neurons (95), and the room brain widened to 96 neurons (40). Each generation scored 16 copies on 8 drives each. <b>Three of the four never produced a version that beat their own starting brain</b> on the check exam, so the table shows them as they started. Only the racing brain moved.</p>
+  <div class="tbl"><table>
+    <tr><th>Brain</th><th>Flags, usual bodies (480)</th><th>Odd, changing bodies (240)</th><th>Reached bay, docked (60)</th></tr>
+    <tr><td>Room brain, 48 neurons</td><td class="n">71%</td><td class="n">61%</td><td class="n">53 → 52</td></tr>
+    <tr><td>Racing brain from the repo</td><td class="n">69%</td><td class="n">60%</td><td class="n">45 → 43</td></tr>
+    <tr><td>Racing brain after the night (the only one that changed)</td><td class="n">71%</td><td class="n">62%</td><td class="n">50 → 48</td></tr>
+    <tr><td>Graft, 144 neurons, as first joined</td><td class="n">72%</td><td class="n">61%</td><td class="n">47 → 45</td></tr>
+  </table></div>
+  <div class="leaves"><span class="n">0</span><b>Where this leaves us</b><div>A night of training produced no brain that was clearly better than what we started with. The next chapter explains why that is so easy to get wrong.</div></div>
+</section>
+
+<section class="ch" id="luck">
+  <div class="kicker">Chapter 7</div>
+  <h2>Better, or just lucky?</h2>
+  <p class="question">If brain B scores higher than brain A, is it better?</p>
+  <p>A drive is partly luck: where the flag happens to be, which way the car starts. Score two brains on a handful of drives and the worse one often wins. This is the most important idea in the whole guide.</p>
+  <div class="predict"><span class="t">Predict first</span><span class="pq">Two brains truly differ by 3 points (69% against 72%). Each is tested on 8 drives. How often does the better one fail to look better?</span>
+    <div class="opts"><button>About 5% of the time</button><button>About 20% of the time</button><button data-right>About half the time</button></div>
+    <div class="why">With 8 drives each, a 3-point difference is invisible. Set the sliders below and see.</div></div>
+  <div class="widget" id="w-noise">
+    <div class="wh"><h4>The luck machine</h4><span>600 pretend comparisons</span></div>
+    <div class="controls"><label>Drives per brain <output class="nv"></output><input type="range" class="n" min="4" max="960" step="4" value="8"></label><label>True difference <output class="gainv"></output><input type="range" class="gain" min="0" max="15" value="3"></label><label>Copies you pick the best from <output class="kv"></output><input type="range" class="k" min="1" max="48" value="16"></label></div>
+    <canvas class="chart" aria-label="Measured differences between the two brains"></canvas>
+    <div class="readout"></div>
+  </div>
+  <p>So every comparison in this guide follows two rules. Both brains get <b>the same drives</b>, so luck mostly cancels. And a gain counts only if it survives <b>new drives it was not picked on</b>. A "±3" next to a number means: 19 times in 20 the truth lies within 3 points of it.</p>
+  <div class="side remember"><b class="t">It happened to us</b>Cutting one particular neuron looked 10 points better while we were searching. On 720 new drives it was 2 points, ±2.5: nothing.</div>
+  <div class="leaves"><span class="n">±3</span><b>Where this leaves us</b><div>480 paired drives can see a difference of about 3 points. Anything smaller we cannot tell from chance.</div></div>
+</section>
+
+<section class="ch" id="sensors" data-score="69" data-what="The full car on 480 unseen drives.">
+  <div class="kicker">Chapter 8</div>
+  <h2>Do the extra sensors help?</h2>
+  <p class="question">Did adding the gyro and laser make the car drive better?</p>
+  <p>We took away one thing at a time and repeated the same 480 drives: once on ordinary simulated days, once on a "bad day" with a noisier camera and sonar and weaker motors.</p>
+  <div class="widget" data-chart="sensors">
+    <div class="wh"><h4>Take a sensor away</h4><span>share of flags reached · 480 drives per bar · about ±3</span></div>
+    <div class="seg"><button data-key="sensors" aria-pressed="true">Ordinary day</button><button data-key="sensorsBad" aria-pressed="false">Bad day</button></div>
+    <div class="where"></div>
+    <p class="cap note"></p>
+  </div>
+  <p>The big drop is at the bottom. Losing the laser alone costs nothing on an ordinary day; losing the laser <i>and the gyro</i> costs 29 points. So it is the gyro side that carries the car: with it, the software knows how far it has turned, learns how its motors really behave, and can spin out of a jam by a measured amount.</p>
+  <h3>Is the gyro only for feeling knocks?</h3>
+  <p>A fair guess is that the gyro is not a navigation sensor but a bump sensor. We tested exactly that: the gyro still reports knocks, but the software no longer gets turn measurements from it and must guess every turn from the motor commands.</p>
+  <div class="tbl"><table>
+    <tr><th>480 paired drives</th><th>Flags reached</th><th>Against the normal car</th></tr>
+    <tr><td>Normal car</td><td class="n">69%</td><td class="n">&ndash;</td></tr>
+    <tr><td>Gyro only feels knocks</td><td class="n">41%</td><td class="n">&minus;27.5 &plusmn; 3.7</td></tr>
+    <tr><td>Normal car, and a felt knock is marked on the map</td><td class="n">70%</td><td class="n">+0.7 &plusmn; 1.9</td></tr>
+    <tr><td>Normal car, and a felt knock makes it stand still for 0.3 s</td><td class="n">69%</td><td class="n">+0.6 &plusmn; 2.2</td></tr>
+    <tr><td>Normal car, and a felt knock makes it back off for 0.4 s</td><td class="n">68%</td><td class="n">&minus;0.5 &plusmn; 2.0</td></tr>
+  </table></div>
+  <p>So in this simulation the gyro is mainly a <b>turn meter</b>: take that away and the car loses 27 points. And reacting to a knock, in three different ways, changed nothing we can measure. The car already notices it is stuck by other means. A real BMI160 will still be handy for logging knocks while you debug, but we cannot claim it will make the car drive better.</p>
+  <h3>Can the laser replace the sonar?</h3>
+  <p>The brain's sonar input is just "how close is something ahead", so we plugged the laser's reading into it, with no retraining.</p>
+  <div class="widget" data-chart="swap">
+    <div class="wh"><h4>Laser in the sonar's socket</h4><span>480 drives per bar</span></div>
+    <div class="seg"><button data-key="swap" aria-pressed="true">Ordinary day</button><button data-key="swapBad" aria-pressed="false">Bad day</button></div>
+    <div class="where"></div>
+    <p class="cap note"></p>
+  </div>
+  <p>Fine on a good day. On a bad day the laser in that socket was no better than leaving the socket empty. A likely reason: the laser already reaches the brain through the camera's "ahead" numbers, while the sonar's wide cone catches things the narrow beam misses. Builders report the same split: <a href="https://medium.com/robotics-weekends/vl53l0x-vs-hc-sr04-range-sensor-part-1-99934cbcda81">sonar struggles with slanted and soft surfaces</a>, lasers with sunlight and glass.</p>
+  <h3>Which side gets hit?</h3>
+  <p>If the sonar moves somewhere else, where would it help? We counted every time something came within about 3 cm of the car's body.</p>
+  <div class="widget" data-chart="sides">
+    <div class="wh"><h4>Near misses by side</h4><span>share of all of them</span></div>
+    <div class="where"></div>
+  </div>
+  <p>They are spread around the car. The back gets about a fifth, so a rear sensor is not the obvious win it sounds like, except while parking, where nothing at all looks backwards today.</p>
+  <div class="leaves"><span class="n">29</span><b>Where this leaves us</b><div>Taking the laser <i>and</i> gyro away costs about 29 points of flags: by far the biggest effect we found. The sonar and laser each add a few points only when the camera is poor, which a real camera may well be. Keep all of them.</div></div>
+</section>
+
+<section class="ch" id="lost">
+  <div class="kicker">Chapter 9</div>
+  <h2>Getting lost, and parking</h2>
+  <p class="question">Does the car know where it is?</p>
+  <p>It has no GPS. It adds up its own motion: this far, turned that much. That is <b>dead reckoning</b>, and small errors pile up. Move the sliders. The teal line is where the car really went, the red line where it believes it went.</p>
+  <div class="widget" id="w-drift">
+    <div class="wh"><h4>Adding up small errors</h4><span>one minute of driving</span></div>
+    <div class="controls"><label>It overestimates distance by <output class="distv"></output><input type="range" class="dist" min="-20" max="30" value="12"></label><label>Gyro drift <output class="gyrov"></output><input type="range" class="gyro" min="0" max="30" value="6"></label></div>
+    <canvas class="chart" aria-label="True and believed paths"></canvas>
+    <div class="readout"></div>
+  </div>
+  <div class="predict"><span class="t">Predict first</span><span class="pq">In our simulator, which error hurts the car's position more?</span>
+    <div class="opts"><button>The gyro drifting</button><button data-right>Misjudging distance</button><button>They are equal</button></div>
+    <div class="why">It thinks it travels 12% farther than it does, probably because carpet and mud slow it below what it measured at calibration (that cause is a guess).</div></div>
+  <div class="tbl"><table>
+    <tr><th>Typical position error</th><th>10 s</th><th>30 s</th><th>60 s</th></tr>
+    <tr><td>As the car has it</td><td class="n">20 cm</td><td class="n">35 cm</td><td class="n">62 cm</td></tr>
+    <tr><td>With a perfect gyro</td><td class="n">19 cm</td><td class="n">28 cm</td><td class="n">36 cm</td></tr>
+    <tr><td>With perfect distance</td><td class="n">2 cm</td><td class="n">11 cm</td><td class="n">21 cm</td></tr>
+  </table></div>
+  <p>Does it matter? <b>For flag hunting, no:</b> told exactly where it was every tick, the car reached 68% of flags against 69%. <b>For going to a named place, yes:</b> it reached 75% of waypoints when told the true direction and 58% using its own estimate.</p>
+  <h3>Parking</h3>
+  <p>Reversing into the charger does not use dead reckoning at all. The car watches the wall in front of it: the laser says how far, a pink card says how far sideways, the gyro says how crooked. In simulation it docked <b>150 times out of 150</b> in the recommended bay (4 cm free on each side, with a flared mouth), touching a side about once in six. Its tail is blind.</p>
+  <div class="leaves"><span class="n">58%</span><b>Where this leaves us</b><div>The car cannot hold a position for long on wheels and gyro alone. It needs something to look at that does not move. The next chapter looks up.</div></div>
+</section>
+
+<section class="ch" id="ceiling">
+  <div class="kicker">Chapter 10</div>
+  <h2>Looking up</h2>
+  <p class="question">Can a second camera, pointed at the ceiling, tell the car where it is?</p>
+  <p>The maze fly looked at the floor to know where it was. Turn that over: put a camera on the car that looks straight up. Nobody rearranges a ceiling, and furniture does not get in the way.</p>
+  <p>The catch is what there is to see. The ceiling this was built for is bare painted concrete: thin <b>seams</b> far apart, all running one way, a lamp, the top of a doorway, and light that changes through the day. Drive around under it and watch the red shape, which is how well the car can know where it is.</p>
+  <div class="widget" id="w-ceiling">
+    <div class="wh"><h4>Under a bare ceiling</h4><span>dashed box = what the camera sees · red = where the car could be</span></div>
+    <div class="rowc"><div class="mapbox"><canvas class="room w3" aria-label="The ceiling seen from below, with the car under it"></canvas></div>
+      <div class="side-panel"><canvas class="eye fan" aria-label="The upward camera's picture"></canvas><span class="cap">the camera's picture</span>
+        <div class="controls"><label class="switch-row"><input type="checkbox" class="seams" checked> use the seams</label><label class="switch-row"><input type="checkbox" class="marks" checked> use lamp and doorway</label><label class="switch-row"><input type="checkbox" class="evening"> evening, lamp on</label><label>Stickers on the ceiling <output class="stickersv">0</output><input type="range" class="stickers" min="0" max="8" value="0"></label></div>
+        <button class="btn go">Pause</button></div></div>
+    <div class="status"></div>
+    <p class="cap">A sketch of the idea, not the method that was measured.</p>
+  </div>
+  <p>Seams that all run one way tell the car two things very well: <b>which way it is facing</b>, and <b>how far it is sideways</b> from a seam. They say nothing about how far it has driven <i>along</i> them, because the picture looks the same all the way. A lamp or doorway pins that down, but only while it is in view.</p>
+  <h3>What we measured</h3>
+  <p>The car was sent to named places in 96 simulated flats under a drawn copy of that ceiling: seams 120 cm apart and about 2 cm wide, two lamps and two doorway tops in a flat about 7 m across, the camera 230 cm below, shaking by a degree. Three ways of reading it were tried:</p>
+  <ul>
+    <li><b>Seam reader:</b> find the seams for facing and sideways position; use a lamp or doorway when one is in view. You measure once where they are.</li>
+    <li><b>Fly memory:</b> Kenyon cells code the view, and a cloud of guesses gathers where the view looks familiar.</li>
+    <li><b>Picture matching:</b> slide the picture over a stored ceiling map until it fits.</li>
+  </ul>
+  <div class="tbl"><table>
+    <tr><th>The car steers by</th><th>Typical error</th><th>After 1 minute</th><th>Named places reached</th></tr>
+    <tr><td>Wheels and gyro only (as now)</td><td class="n">30 cm</td><td class="n">57 cm</td><td class="n">72%</td></tr>
+    <tr><td>Seam reader, seams alone</td><td class="n">15 cm</td><td class="n">32 cm</td><td class="n">79%</td></tr>
+    <tr><td>Seam reader with lamps and doorways, day</td><td class="n">10 cm</td><td class="n">29 cm</td><td class="n">86%</td></tr>
+    <tr><td>The same, evening with lamps on</td><td class="n">9 cm</td><td class="n">11 cm</td><td class="n">86%</td></tr>
+    <tr><td>The same, plus 8 stickers on the ceiling</td><td class="n">8 cm</td><td class="n">7 cm</td><td class="n">85%</td></tr>
+    <tr><td>The same, seams 240 cm apart instead</td><td class="n">12 cm</td><td class="n">18 cm</td><td class="n">81%</td></tr>
+    <tr><td>Fly memory, exact ceiling map</td><td class="n">9 cm</td><td class="n">10 cm</td><td class="n">76%</td></tr>
+    <tr><td>Fly memory, map made by day, driven in the evening</td><td class="n">13 cm</td><td class="n">38 cm</td><td class="n">82%</td></tr>
+    <tr><td><b>Fly memory, map it made itself in one earlier drive</b></td><td class="n"><b>17 cm</b></td><td class="n"><b>34 cm</b></td><td class="n"><b>80%</b></td></tr>
+    <tr><td>Picture matching, exact ceiling map</td><td class="n">7 cm</td><td class="n">7 cm</td><td class="n">86%</td></tr>
+    <tr><td>Told its exact position (for comparison)</td><td class="n">0 cm</td><td class="n">0 cm</td><td class="n">82%</td></tr>
+  </table></div>
+  <p>"Named places reached" has a margin of about ±7, so 76% to 86% should not be ranked. The errors are the clearer measure.</p>
+  <p>With seams alone the car was about <b>4 cm</b> out sideways and <b>13 cm</b> out along them, and knew its facing to within 0.2°. That is the shape you saw in the widget.</p>
+  <h3>What it cannot do</h3>
+  <p>Put down somewhere without being told where, the fly memory did <b>not</b> find itself: after a minute of driving it was within 30 cm in only 12% of flats (14% with stickers), and typically metres out. A bare ceiling looks the same in too many places. Part of this may be our method, which spread too few guesses over a whole flat; using the seams to fix the facing first might help, and is untested. Starting from the charger, none of this matters: the car knows where it begins.</p>
+  <div class="side warn"><b class="t">Drawn from a description</b>Nobody has photographed this ceiling for us. If the real seams are narrow or barely darker than the concrete, a small camera may not see them, and the table above would not hold. A few photos from floor level, by day and by lamp light, would settle it.</div>
+  <div class="side tip"><b class="t">Others who looked up</b>A museum guide robot, <a href="https://www.cs.cmu.edu/afs/cs/Web/People/MINERVA/tech/mosaic.html">Minerva</a>, stitched a mosaic of the ceiling because crowds blocked its floor-level lasers. A <a href="https://arxiv.org/pdf/2412.02950">2024 paper</a> tracks a robot's motion from ceiling views in industrial buildings. Both rely on ceilings with something to look at; yours has fewer such things, which is why the seams, lamps and doorway do the work.</div>
+  <div class="leaves"><span class="n">10cm</span><b>Where this leaves us</b><div>From a known start, an upward camera can hold the car's position to roughly 10 to 20 cm where wheels and gyro drift past half a metre. It keeps track; it does not find itself from nothing.</div></div>
+</section>
+
+<section class="ch" id="memory">
+  <div class="kicker">Chapter 11</div>
+  <h2>Short memory, long memory</h2>
+  <p class="question">What does the car remember, and for how long?</p>
+  <div class="tbl"><table>
+    <tr><th>Memory</th><th>Lasts</th><th>Where it lives</th></tr>
+    <tr><td>A neuron's level</td><td class="n">0.2 s</td><td>inside the brain</td></tr>
+    <tr><td>Neurons feeding each other</td><td class="n">a few ticks</td><td>inside the brain</td></tr>
+    <tr><td>Its own last moves, for backing out</td><td class="n">1.5 s</td><td>software</td></tr>
+    <tr><td>A flag that left the view</td><td class="n">2 s</td><td>software</td></tr>
+    <tr><td>The map of walls and searched floor</td><td class="n">one drive</td><td>software, about a quarter of a megabyte</td></tr>
+    <tr><td>Anything from yesterday</td><td class="n">nothing</td><td>switched off on the car</td></tr>
+  </table></div>
+  <p>The brain's numbers never change while it drives. Here is what happened when we removed or enlarged each memory (the full car reaches 69% of flags):</p>
+  <div class="widget" data-chart="memory">
+    <div class="wh"><h4>Take a memory away</h4><span>change in flags reached · same 480 drives · dot = measured, line = margin of luck</span></div>
+    <div class="where"></div>
+    <p class="cap note"></p>
+  </div>
+  <h3>What about a memory that lasts between drives?</h3>
+  <p>We let the car drive four times from the same dock in the same place, and either forget everything in between or keep what it had learned (160 places).</p>
+  <div class="tbl"><table>
+    <tr><th>Between drives it keeps</th><th>Flags in the same three spots</th><th>Flags anywhere</th></tr>
+    <tr><td>Nothing</td><td class="n">64%</td><td class="n">60%</td></tr>
+    <tr><td>The wall map</td><td class="n">64%</td><td class="n">60%</td></tr>
+    <tr><td>The map, and where flags stood</td><td class="n">64%</td><td class="n">64% (+3 ± 4)</td></tr>
+  </table></div>
+  <p>No gain we can tell from luck. A likely reason, not tested: the map is built from the car's own sense of position, which has drifted tens of centimetres by the end of a drive (chapter 9), so yesterday's map does not line up with today's. With a position from the ceiling (chapter 10) this would be worth trying again.</p>
+  <div class="leaves"><span class="n">1.5s</span><b>Where this leaves us</b><div>The memory that earns its keep is the shortest one: its own last moves, for backing out of a jam.</div></div>
+</section>
+
+<section class="ch" id="tricks">
+  <div class="kicker">Chapter 12</div>
+  <h2>Many flies, and brain surgery</h2>
+  <p class="question">Can we get more out of the brain without training a new one?</p>
+  <h3>Many flies at one wheel</h3>
+  <ul>
+    <li><b>Mirror twin:</b> a second copy sees the world left-right swapped; their steering is averaged.</li>
+    <li><b>Vote:</b> three different brains, one wheel.</li>
+    <li><b>Three zoomed flies:</b> each copy looks closely at its own part of the view.</li>
+    <li><b>Centring reflex:</b> bees fly down the middle of a corridor, so we steered away from the closer side.</li>
+  </ul>
+  <h3>Brain surgery</h3>
+  <p><b>Abliteration</b> is a trick from language models: find the pattern of activity behind a behaviour and remove it. We looked at which neurons fire in the second before the car gets stuck (it happened 1,951 times), then removed that pattern. We also cut or boosted each of the 48 neurons one at a time, and tuned the 23 volume knobs.</p>
+  <div class="predict"><span class="t">Predict first</span><span class="pq">What happens when the "about to get stuck" activity is removed?</span>
+    <div class="opts"><button>It gets stuck much less</button><button>Nothing</button><button data-right>It drives worse</button></div>
+    <div class="why">Those neurons were not causing the jam. They were noticing the wall. One of them was also the neuron the brain could least do without.</div></div>
+  <div class="widget" data-chart="tricks">
+    <div class="wh"><h4>Every trick, side by side</h4><span>change in flags reached · dot = measured, line = margin of luck</span></div>
+    <div class="where"></div>
+    <p class="cap note"></p>
+  </div>
+  <h3>Putting the best finds together</h3>
+  <p>If several small gains each exist, they might add up. We stacked them on 720 new drives per line.</p>
+  <div class="tbl"><table>
+    <tr><th>720 paired drives</th><th>Flags reached</th><th>Trapped</th><th>Against the room brain</th></tr>
+    <tr><td>Room brain as it is</td><td class="n">67%</td><td class="n">0.7%</td><td class="n">&ndash;</td></tr>
+    <tr><td>Volume knobs tuned</td><td class="n">69%</td><td class="n">0.4%</td><td class="n">+2.1 &plusmn; 2.5</td></tr>
+    <tr><td>Tuned, plus three zoomed flies</td><td class="n">70%</td><td class="n">0.1%</td><td class="n">+2.7 &plusmn; 2.6</td></tr>
+    <tr><td>Tuned, plus mirror-image twin</td><td class="n">71%</td><td class="n">0.1%</td><td class="n">+3.8 &plusmn; 2.8</td></tr>
+    <tr><td>Tuned, plus three-brain vote</td><td class="n">68%</td><td class="n">0.6%</td><td class="n">+1.3 &plusmn; 2.7</td></tr>
+    <tr><td>Tuned, plus finer 8 px map</td><td class="n">70%</td><td class="n">0.1%</td><td class="n">+3.3 &plusmn; 2.8</td></tr>
+  </table></div>
+  <p>The honest reading: the best stack gains about 3 to 4 points, with a margin of about 3, so it is at the edge of what we can see. Being trapped became rarer in every stack (0.7% down to between 0.1% and 0.6%), a small but consistent sign. The gains did not add up: tuning alone gave +2.1 and the extras added at most 1.7 more.</p>
+</section>
+
+<section class="ch" id="small">
+  <div class="kicker">Chapter 13</div>
+  <h2>Small brains, slow links</h2>
+  <p class="question">Can it run on a tiny chip, and what happens if a computer does the thinking over radio?</p>
+  <p>Today a computer would do the thinking: pictures go over WiFi, motor commands come back. That takes time. Drag the delay slider and watch. This little practice room is forgiving, and its result does not follow the real simulator, so the numbers below are the ones to trust.</p>
+  <div class="widget" id="w-delay">
+    <div class="wh"><h4>Late commands</h4><span>the wheels obey what was decided a moment ago</span></div>
+    <canvas class="w3" aria-label="The car driving with delayed commands"></canvas>
+    <div class="status"></div>
+    <div class="controls"><label>Delay <output class="delayv">0.00 s</output><input type="range" class="delay" min="0" max="24" value="0"></label></div>
+    <div class="seg"><button class="go">Pause</button><button class="again">Same room again</button><button class="new">New room</button></div>
+  </div>
+  <p>We ran the real thing on 480 paired drives, delaying the wheel commands by a fixed time:</p>
+  <div class="tbl"><table>
+    <tr><th>Set-up</th><th>Flags reached</th><th>Against on-time commands</th></tr>
+    <tr><td>Commands on time</td><td class="n">69%</td><td class="n">&ndash;</td></tr>
+    <tr><td>0.1 s late</td><td class="n">66%</td><td class="n">&minus;3.2 &plusmn; 3.3</td></tr>
+    <tr><td>0.2 s late</td><td class="n">59%</td><td class="n">&minus;10.1 &plusmn; 3.4</td></tr>
+    <tr><td>0.4 s late</td><td class="n">52%</td><td class="n">&minus;16.6 &plusmn; 3.6</td></tr>
+    <tr><td>0.2 s late, driving at 60% throttle</td><td class="n">60%</td><td class="n">&minus;8.9 &plusmn; 3.3</td></tr>
+    <tr><td>Camera picture every 0.1 s</td><td class="n">71%</td><td class="n">+2.3 &plusmn; 2.2</td></tr>
+    <tr><td>Camera picture every 0.2 s</td><td class="n">64%</td><td class="n">&minus;5.0 &plusmn; 3.1</td></tr>
+  </table></div>
+  <p>Every extra tenth of a second costs a few points, and 0.4 s loses a quarter of the flags and more than triples the knocks (1.4 to 4.7 per drive). Driving slower recovered almost nothing. A picture every 0.1 s is fine; every 0.2 s starts to hurt. A WiFi round trip for an ESP32-CAM can easily take 0.1 to 0.3 s, which is why <b>the brain should run on the car</b>, with WiFi used only for watching and for the planner's occasional instructions.</p>
+  <h3>How small can the brain be?</h3>
+  <p>The brain has 3,456 numbers. A small chip can hold far more than that, so size is not the problem. We still asked how much could be thrown away, on 480 paired drives each:</p>
+  <div class="tbl"><table>
+    <tr><th>What we did to the brain</th><th>Flags reached</th><th>Against the full brain</th></tr>
+    <tr><td>Numbers stored in 8 bits</td><td class="n">69%</td><td class="n">+0.4 &plusmn; 3.1</td></tr>
+    <tr><td>6 bits</td><td class="n">68%</td><td class="n">&minus;0.4 &plusmn; 3.1</td></tr>
+    <tr><td>4 bits</td><td class="n">67%</td><td class="n">&minus;1.9 &plusmn; 3.3</td></tr>
+    <tr><td>3 bits</td><td class="n">71%</td><td class="n">+1.9 &plusmn; 3.1</td></tr>
+    <tr><td>Weakest half of connections cut</td><td class="n">60%</td><td class="n">&minus;9.1 &plusmn; 3.6</td></tr>
+    <tr><td>Weakest three quarters cut</td><td class="n">64%</td><td class="n">&minus;4.7 &plusmn; 3.4</td></tr>
+    <tr><td>Weakest nine tenths cut</td><td class="n">57%</td><td class="n">&minus;12.1 &plusmn; 3.5</td></tr>
+    <tr><td>32 of 48 neurons kept</td><td class="n">67%</td><td class="n">&minus;2.1 &plusmn; 2.9</td></tr>
+    <tr><td>24 of 48 neurons kept</td><td class="n">70%</td><td class="n">+1.6 &plusmn; 2.8</td></tr>
+    <tr><td>16 of 48 neurons kept</td><td class="n">67%</td><td class="n">&minus;1.5 &plusmn; 3.3</td></tr>
+    <tr><td>8 of 48 neurons kept</td><td class="n">63%</td><td class="n">&minus;6.4 &plusmn; 3.5</td></tr>
+  </table></div>
+  <p>Coarse numbers are free: even 3 bits per number showed no loss, which puts the whole brain under 1.5 KB. Cutting connections was not: cutting by size hurt, even though the amounts are not in a tidy order (that is the margin of luck). Half the neurons could go with no visible loss, picked as the ones that fire least and are heard least by the outputs; eight left was clearly worse. We did not retrain after any cut, which would likely help.</p>
+  <div class="leaves"><span class="n">0.1 s</span><b>Where this leaves us</b><div>Fit the brain on the ESP32 itself and keep the loop under about 0.1 s. A smaller brain is possible, but the weights are already small enough that there is little reason to bother.</div></div>
+</section>
+
+<section class="ch" id="route">
+  <div class="kicker">Chapter 14</div>
+  <h2>The maze fly's memory, on wheels</h2>
+  <p class="question">Could the car find its way by recognising what it has seen?</p>
+  <p>The maze guide's fly never stored a route as turns. Each view lit up a few of its <b>Kenyon cells</b>; the cells used along the route were marked "familiar"; and to find its way it turned to whichever direction looked most familiar. Try a toy version: click to put the fly down, turn it, then let it follow.</p>
+  <div class="widget" id="w-compass">
+    <div class="wh"><h4>Which way looks familiar?</h4><span>click to place · it learned the dashed route once</span></div>
+    <div class="rowc"><div class="mapbox"><canvas class="room w3" aria-label="A room with a learned route"></canvas></div><div class="side-panel"><canvas class="fanc fan" aria-label="Newness in each direction"></canvas><label class="f">Turn<input type="range" class="turn" min="-180" max="180" value="34"></label><button class="btn primary go">Follow / stop</button><div class="status"></div></div></div>
+  </div>
+  <p>Then we ran the real version: 10,000 Kenyon cells, of which 100 fire, looking at a 24 × 12 picture from the car's own drawn camera view. It learned one route through each of 12 simulated flats, once.</p>
+  <div class="tbl"><table>
+    <tr><th>The day it drives the route</th><th>Look-around points the right way (within 15°)</th><th>Knows where on the route it is (within 20 cm)</th><th>Reached the end</th></tr>
+    <tr><td>Same as the lesson</td><td class="n">69%</td><td class="n">80%</td><td class="n">8 of 12</td></tr>
+    <tr><td>Noisy camera</td><td class="n">45%</td><td class="n">77%</td><td class="n">4 of 12</td></tr>
+    <tr><td>Half the light, and noise</td><td class="n">49%</td><td class="n">60%</td><td class="n">6 of 12</td></tr>
+    <tr><td>A quarter of the things moved</td><td class="n">58%</td><td class="n">71%</td><td class="n">7 of 12</td></tr>
+    <tr><td>No camera: replay the turns from memory</td><td class="n">–</td><td class="n">–</td><td class="n">2 of 12</td></tr>
+  </table></div>
+  <p>Seeing helps a lot: 8 of 12 against 2 of 12 for replaying turns blind. It is not good enough yet to bring a car home, since one route in three is lost even on an unchanged day. We also tried using the wheel count to consider only nearby stored views; it made no clear difference. With only 12 runs per line, treat each "reached the end" as rough: 6 and 8 of 12 are not reliably different.</p>
+  <div class="side tech"><b class="t">What was simplified</b>The pictures are drawn by the simulator, not taken by an ESP32-CAM, and the follower is a point that moves where it likes, not a car with motors.</div>
+  <div class="leaves"><span class="n">8/12</span><b>Where this leaves us</b><div>A promising way home to the charger without any map. A real robot with a fly-like memory has done it (chapter 15). Test it on your own camera's pictures before relying on it.</div></div>
+</section>
+
+<section class="ch" id="others">
+  <div class="kicker">Chapter 15</div>
+  <h2>What others have found</h2>
+  <p class="question">Has anyone done this before, and what went wrong for them?</p>
+  <div class="cards">
+    <div class="card"><b>Fly-style route memory on a real robot</b><p><a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC11151298/">Jesusanmi and colleagues (2024)</a> ran 20,000 Kenyon cells on 40×8 pictures on a car robot: 14 cm average error over a 6.5 m route.</p></div>
+    <div class="card"><b>Evolved spiking circuits on a tiny robot</b><p><a href="https://infoscience.epfl.ch/record/63991">Floreano and colleagues (2006)</a> evolved spiking circuits that ran on a microcontroller and drove a sugar-cube sized robot without collisions.</p></div>
+    <div class="card"><b>Simulation to real small cars</b><p><a href="https://arxiv.org/html/2502.07380v2">Wheeled Lab (2025)</a> trained in simulation and drove cheap RC cars with no fine-tuning, by varying the simulator widely. Their camera policy succeeded 0 times in 5 without image variation, 3 in 5 with it.</p></div>
+    <div class="card"><b>ESP32 car builders</b><p>Brownouts are the classic fault: <a href="https://www.makerguides.com/fix-brownout-of-esp32-cam/">give the board a solid 5 V</a> and the motors their own supply. One <a href="https://github.com/afshinesmaeilzad/Robo/pull/2">project's fix list</a> for freezing: send drive commands apart from video, and capture pictures only when asked.</p></div>
+    <div class="card"><b>Looming detectors</b><p>Locusts have a neuron that fires when something rushes at them. Small robots have <a href="https://arxiv.org/html/2501.02982v1">built models of it</a> for collision avoidance. We have not tried it.</p></div>
+    <div class="card"><b>Our own earlier fly lab</b><p>Most of its gains came from designed structure (eye layout, contrast filter, a belief about position), not from more cells or more training. The car's results say much the same.</p></div>
+  </div>
+  <div class="side tip"><b class="t">For your build</b>Make the car stop by itself if commands stop arriving. Power the motors and the camera board separately. Expect the first real drives to be much worse than these numbers.</div>
+</section>
+
+<section class="ch" id="notebook">
+  <div class="kicker">Chapter 16</div>
+  <h2>Lab notebook: every test</h2>
+  <p class="question">What was tried, on how many drives, and how do I repeat it?</p>
+  <p><b>What a drive is made of.</b> Every test uses fresh simulated places, half forest and half apartment. In half of them the car is told roughly which way the flag is; in the other half it must find it. A drive lasts up to 100 seconds. Usually a third of the drives give the car an "odd" body (weaker or lopsided motors that change mid-drive). Variants are compared on identical drives.</p>
+  <div class="tbl"><table>
+    <tr><th>What the drives were spent on</th><th>Drives, roughly</th></tr>
+    <tr><td>The first night's training and its exam</td><td class="n">70,000</td></tr>
+    <tr><td>Memory, many flies, surgery, volume knobs</td><td class="n">32,500</td></tr>
+    <tr><td>Delay, gyro, knocks, small brains, stacking</td><td class="n">15,000</td></tr>
+    <tr><td>Sensors and the laser-for-sonar swap</td><td class="n">9,100</td></tr>
+    <tr><td>Remembering a place between drives</td><td class="n">3,800</td></tr>
+    <tr><td>Choosing the brain, unsticking, planner, parking</td><td class="n">6,000</td></tr>
+    <tr><td>The upward-looking camera</td><td class="n">1,400</td></tr>
+    <tr><td><b>Together</b></td><td class="n"><b>about 137,000</b></td></tr>
+  </table></div>
+  <p>Open an entry for the question, the size of the test, what came out and the command that repeats it (run in the project folder).</p>
+
+  <details class="exp"><summary><span class="num">1</span><span class="tt"><b>How should it get unstuck?</b><small>4 escape styles × 5 drivers × 48 drives</small></span></summary><dl>
+    <dt>Result</dt><dd>Retracing its own path and then spinning ended wedged in 0% of drives; reversing in a curve in 6% (room brain). That is the style the car uses.</dd>
+    <dt>Repeat</dt><dd><code>npx vite-node scripts/car-ablation.ts</code></dd></dl></details>
+
+  <details class="exp"><summary><span class="num">2</span><span class="tt"><b>Which captain should explore?</b><small>3 captains × 2 brains × 48 drives</small></span></summary><dl>
+    <dt>Result</dt><dd>With the room brain: none 61%, simple rule 64%, map 72%. The map captain was chosen.</dd>
+    <dt>Repeat</dt><dd><code>npx vite-node scripts/car-night.ts</code> (stage 1)</dd></dl></details>
+
+  <details class="exp"><summary><span class="num">3</span><span class="tt"><b>A night of training</b><small>four branches, 495 generations, about 70,000 drives, 23:48 to 06:10</small></span></summary><dl>
+    <dt>Result</dt><dd>Three branches never beat their own starting brain on the check exam. The racing brain improved on odd bodies (52% to 59% on 64 drives) but not clearly on 480 new ones.</dd>
+    <dt>Repeat</dt><dd><code>npx vite-node scripts/car-night.ts</code></dd></dl></details>
+
+  <details class="exp"><summary><span class="num">4</span><span class="tt"><b>Which brain goes on the car?</b><small>4 brains × (480 usual + 240 odd + 60 parking) drives</small></span></summary><dl>
+    <dt>Result</dt><dd>No clear winner at driving (69 to 72%). The room brain reached the charging bay most often: 53 of 60, then docked 52.</dd>
+    <dt>Repeat</dt><dd><code>npx vite-node scripts/car-mission.ts</code></dd></dl></details>
+
+  <details class="exp"><summary><span class="num">5</span><span class="tt"><b>Reversing into the charger</b><small>7 bay shapes × 150 dockings</small></span></summary><dl>
+    <dt>Result</dt><dd>150 of 150 with 4 cm free each side and a flared mouth; 142 to 149 with narrower, farther or crooked set-ups.</dd>
+    <dt>Repeat</dt><dd><code>npm test</code> runs the docking tests; table in <code>docs/car-build.md</code>.</dd></dl></details>
+
+  <details class="exp"><summary><span class="num">6</span><span class="tt"><b>Planner, and why it gets lost</b><small>96 drives for position error, 48 + 48 for waypoints</small></span></summary><dl>
+    <dt>Result</dt><dd>Waypoints reached: 75% with the true direction, 58% with its own estimate. Distance is overestimated by about 12%; that, more than the gyro, causes the drift.</dd>
+    <dt>Repeat</dt><dd><code>npx vite-node scripts/car-planner.ts</code> and <code>scripts/car-drift.ts</code></dd></dl></details>
+
+  <details class="exp"><summary><span class="num">7</span><span class="tt"><b>Memory, short term</b><small>10 variants × 480 drives</small></span></summary><dl>
+    <dt>Result</dt><dd>Only the memory of its own path clearly matters (trapped 4.8% without it, 0.6% with). Chapter 11.</dd>
+    <dt>Repeat</dt><dd><code>npx vite-node scripts/car-tricks.ts --only=1,6</code></dd></dl></details>
+
+  <details class="exp"><summary><span class="num">8</span><span class="tt"><b>Many flies at one wheel</b><small>6 variants × 480 drives, best one again on 720</small></span></summary><dl>
+    <dt>Result</dt><dd>Nothing clearly better. The one that looked it (+3.4) shrank to +1.3 on new drives.</dd>
+    <dt>Repeat</dt><dd><code>npx vite-node scripts/car-tricks.ts --only=2,6</code></dd></dl></details>
+
+  <details class="exp"><summary><span class="num">9</span><span class="tt"><b>Brain surgery</b><small>1,951 stuck moments studied; 96 single-neuron changes × 64 drives; checks on 480 and 720</small></span></summary><dl>
+    <dt>Result</dt><dd>Removing the "about to be stuck" pattern made it worse. 32 of 48 neurons could be removed one at a time with no loss visible on 64 drives (too few to prove it). No single change survived new drives.</dd>
+    <dt>Repeat</dt><dd><code>npx vite-node scripts/car-tricks.ts --only=3,4</code></dd></dl></details>
+
+  <details class="exp"><summary><span class="num">10</span><span class="tt"><b>Tuning 23 volume knobs</b><small>14 steps × 17 variants × 48 drives, then 720 new ones</small></span></summary><dl>
+    <dt>Result</dt><dd>+3.1 ± 2.5 points of flags on new drives (69% to 71%). The only change to the brain that held up, and only just.</dd>
+    <dt>Repeat</dt><dd><code>npx vite-node scripts/car-tricks.ts --only=5</code>; saved in <code>runs/car/tricks/knobs.json</code></dd></dl></details>
+
+  <details class="exp"><summary><span class="num">11</span><span class="tt"><b>Taking sensors away</b><small>7 set-ups × 480 ordinary drives, 6 × 480 bad-day drives</small></span></summary><dl>
+    <dt>Result</dt><dd>Chapter 8: the gyro side matters most; sonar and laser matter on bad days.</dd>
+    <dt>Repeat</dt><dd><code>npx vite-node scripts/car-sensors.ts</code></dd></dl></details>
+
+  <details class="exp"><summary><span class="num">12</span><span class="tt"><b>Laser instead of sonar</b><small>3 set-ups × 480 drives, twice</small></span></summary><dl>
+    <dt>Result</dt><dd>Equal on ordinary days, 4 points worse on bad ones.</dd>
+    <dt>Repeat</dt><dd><code>npx vite-node scripts/car-swap.ts</code></dd></dl></details>
+
+  <details class="exp"><summary><span class="num">13</span><span class="tt"><b>Route memory on the camera</b><small>12 flats, one lesson each, 4 kinds of day</small></span></summary><dl>
+    <dt>Result</dt><dd>Reached the end 8 of 12 on an unchanged day, 4 to 7 of 12 on changed ones, 2 of 12 with no camera. Chapter 14.</dd>
+    <dt>Repeat</dt><dd><code>npx vite-node scripts/car-route-memory.ts --rooms=12</code></dd></dl></details>
+
+  <details class="exp"><summary><span class="num">14</span><span class="tt"><b>Memory between drives</b><small>160 places × 4 drives × 3 ways of remembering, flags in usual spots and anywhere</small></span></summary><dl>
+    <dt>Result</dt><dd>No measurable gain from keeping the map or the flag spots.</dd>
+    <dt>Repeat</dt><dd><code>npx vite-node scripts/car-longterm.ts --places=160</code></dd></dl></details>
+
+  <details class="exp"><summary><span class="num">15</span><span class="tt"><b>A camera looking at the ceiling</b><small>14 set-ups × 96 flats</small></span></summary><dl>
+    <dt>Result</dt><dd>Typical position error from 30 cm down to 7 to 17 cm from a known start; no reliable self-location when put down somewhere unknown. Chapter 10.</dd>
+    <dt>Repeat</dt><dd><code>npx vite-node scripts/car-ceiling.ts --drives=96</code></dd></dl></details>
+
+  <details class="exp"><summary><span class="num">16</span><span class="tt"><b>Slow links, the gyro, small brains, stacking</b><small>7 + 4 + 11 set-ups × 480 drives, 6 × 720 drives</small></span></summary><dl>
+    <dt>Result</dt><dd>0.2 s of delay cost 10 points and 0.4 s cost 17. The gyro as a turn meter is worth 27 points; reacting to knocks gained nothing. Numbers stored in 3 bits lost nothing; cutting connections hurt; half of the neurons could go. Best stack of tricks +3.8 &plusmn; 2.8. Chapters 8, 12, 13.</dd>
+    <dt>Repeat</dt><dd><code>npx vite-node scripts/car-more.ts --workers=4</code> (about 4 hours); results in <code>runs/car/more.txt</code></dd></dl></details>
+</section>
+
+<section class="ch" id="short">
+  <div class="kicker">Chapter 17</div>
+  <h2>Shortcomings, and how to do it better</h2>
+  <p class="question">What should you not trust, and what would we change?</p>
+  <div class="tbl"><table>
+    <tr><th>Shortcoming</th><th>Why it matters</th><th>How to improve</th></tr>
+    <tr><td>The ceiling was drawn from a description</td><td>The upward camera's results depend on the seams being visible.</td><td>Photograph the ceiling from floor level, day and evening, and test on those pictures.</td></tr>
+    <tr><td><b>Nothing ran on a real car</b></td><td>Every number could be optimistic.</td><td>Build the live link, calibrate, and record real sensor data first.</td></tr>
+    <tr><td>The camera is simulated as distances plus noise</td><td>The sensors' real value is probably underrated.</td><td>Train the camera network on your own ESP32-CAM pictures, then re-run chapter 8 with its real errors.</td></tr>
+    <tr><td>Training scored each copy on only 8 drives</td><td>Small gains were invisible (chapter 7).</td><td>Fewer knobs, hundreds of drives per copy, on a faster computer.</td></tr>
+    <tr><td>All tricks tested on one brain</td><td>Another brain may respond differently.</td><td>Repeat on a second, independently trained brain.</td></tr>
+    <tr><td>Many tricks were tried</td><td>With dozens of tests, one or two look good by luck.</td><td>Confirm any winner once more on fresh drives before building it in.</td></tr>
+    <tr><td>The brain barely listens to its side views</td><td>Near misses happen on the sides as often as ahead.</td><td>Train with the side views wired in, or add a side rule and measure it.</td></tr>
+    <tr><td>The brain has no inputs for new sensors</td><td>A rear or ceiling camera cannot be heard.</td><td>Feed new sensors to the software (position, parking), or add inputs and retrain.</td></tr>
+    <tr><td>No long-term memory worth the name</td><td>Every drive starts from zero.</td><td>Route memory to the charger (chapter 14), after testing it on real pictures.</td></tr>
+  </table></div>
+  <div class="side warn"><b class="t">Mistakes made while testing</b>Two "memory removed" tests first changed nothing at all, because the car's settings silently overrode them; they gave exactly the same numbers as the normal car, which is how they were caught. One estimate of the map's memory size was four times too big for the same reason.</div>
+  <h3>If we started again</h3>
+  <ol>
+    <li>Build the car first and measure its speed, delay and camera errors.</li>
+    <li>Put those measurements into the simulator before training anything.</li>
+    <li>Give the brain inputs for every sensor from the start.</li>
+    <li>Train on a machine that can afford hundreds of drives per copy.</li>
+    <li>Keep one set of exam drives that is never used for choosing.</li>
+  </ol>
+</section>
+
+<section class="ch" id="words">
+  <div class="kicker">Chapter 18</div>
+  <h2>Words, and a quiz</h2>
+  <dl class="glossary">
+    <dt>Neuron, spike</dt><dd>A small unit that adds up input and sends a yes-pulse when it passes a line.</dd>
+    <dt>Weight</dt><dd>How strongly one unit listens to another. The brain is its weights.</dd>
+    <dt>Training</dt><dd>Searching for good weights.</dd>
+    <dt>Evolution strategy</dt><dd>Training by trying random changes and moving toward those that helped.</dd>
+    <dt>Front end</dt><dd>Ordinary software between the sensors and the brain.</dd>
+    <dt>Captain</dt><dd>Software that decides where to look when no flag is in view.</dd>
+    <dt>Dead reckoning</dt><dd>Working out position by adding up your own movements.</dd>
+    <dt>Kenyon cells</dt><dd>The fly's memory cells: many of them, few active at once, so each view has its own fingerprint.</dd>
+    <dt>Ablation</dt><dd>Removing a part to see what it was for.</dd>
+    <dt>±3</dt><dd>The margin of luck around a measurement.</dd>
+  </dl>
+  <div class="widget">
+    <div class="wh"><h4>Quiz</h4><span>five questions</span></div>
+    <div class="quiz">
+      <div class="q"><b>Which sensor does the brain never receive directly or indirectly?</b><div class="opts"><button>Sonar</button><button>Laser</button><button data-right>Gyro</button></div><div class="why">The gyro serves the software around the brain.</div></div>
+      <div class="q"><b>How many neurons drive the car?</b><div class="opts"><button data-right>48</button><button>3,456</button><button>10,000</button></div><div class="why">3,456 is the count of numbers (weights and resting pushes); 10,000 is the route memory's cells.</div></div>
+      <div class="q"><b>A new trick scores 5 points higher on 20 drives. What now?</b><div class="opts"><button>Keep it</button><button data-right>Test it on many new drives</button><button>Train it longer</button></div><div class="why">20 drives cannot see 5 points.</div></div>
+      <div class="q"><b>What mostly makes the car lose its position?</b><div class="opts"><button data-right>Misjudged distance</button><button>The gyro</button><button>The sonar</button></div><div class="why">It overestimates distance by about 12%.</div></div>
+      <div class="q"><b>Did bigger brains (96 and 144 neurons) drive better?</b><div class="opts"><button>Yes, clearly</button><button data-right>Not measurably</button><button>Much worse</button></div><div class="why">The training never improved the wide brains at all, so it says little about what a well-trained big brain could do.</div></div>
+    </div>
+  </div>
+  <footer>All results: simulation, December 2026. Code and logs: the flykart repository, folders <code>scripts/</code> and <code>runs/car/</code>. Companion notes: <code>docs/car-build.md</code>.</footer>
+</section>
+</main>
+</div>
+<div class="mbar" aria-hidden="true"><span class="num" id="mb-num">–</span><span class="what" id="mb-what">Share of flags reached</span><div class="meter"><i id="mb-bar" style="width:0%"></i></div></div>
+<script src="car-guide-brain.js"></script>
+<script src="car-guide-results.js"></script>
+<script src="car-guide.js"></script>
+</body>
+</html>

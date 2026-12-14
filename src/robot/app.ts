@@ -33,6 +33,7 @@ import { buildScenario, type ScenarioSpec } from "../evolve/scenario";
 import { habitatObjects, HABITAT_FLOOR } from "./habitat-bridge";
 import type { HabitatKind } from "../evolve/habitats";
 import { SolidIndex } from "../evolve/solid-index";
+import { LaserRanger } from "../evolve/range-sensors";
 import { SECTORS, SURFACE_VALUE, surfaceAt, type WorldDef } from "../vision/world/world";
 import { gaussian, mulberry32 } from "../vision/rng";
 import { sensorsFromEstimates } from "../vision/interface";
@@ -175,6 +176,7 @@ let cameraFull: Uint8ClampedArray | null = null, cameraFresh = false;
 // The Evolve habitat last built, for perception "as Evolve": clearance from its geometry plus noise instead of the camera network.
 let pilotWorld: { index: SolidIndex; world: WorldDef } | null = null, pilotPerception: "simulated" | "network" = "simulated";
 const pilotEstimates = new Float32Array(10), pilotTruth = new Array(10).fill(0), pilotNoise = mulberry32(99);
+const pilotRanger = new LaserRanger(mulberry32(5)); let pilotTick = 0;
 let brainDomain: "world" | "track" = "world";
 let raceRecipe:TrainingRecipe|undefined;
 let brainName = "Bundled robot world brain";
@@ -576,8 +578,10 @@ function pilotStep(): Action {
   pilot ??= new EvolvePilot(pilotKit, pilotCaptain, pilotEscape);
   // The collision sensor: a front bumper switch, pressed while the body is in contact and the robot drives forward.
   const bumped = physics.blocked && action.throttle > (action.reverse ?? 0);
+  // The forward laser, from the Evolve habitat's geometry (15 readings a second; none without a built habitat).
+  const laser = PILOT_KITS[pilotKit].kit.laser && pilotWorld && (pilotTick += 1) % 2 === 0 ? pilotRanger.read(pilotWorld.index, physics.pose.x / 0.011, physics.pose.z / 0.011, physics.pose.heading) : undefined;
   const step = pilot.step(controller!, { estimates: pilotClearance(), frame: cameraFull, frameFresh: cameraFresh, hfovDeg: physics.config.cameraFov, body: neuralBody(), sonar: { closeness: sonar.closeness, echo: sonar.reading.echo },
-    bumped, odometry: estimator.pose, truth: { heading: physics.pose.heading, speed: physics.speed }, deadband: physics.config.deadband });
+    bumped, odometry: estimator.pose, truth: { heading: physics.pose.heading, speed: physics.speed }, deadband: physics.config.deadband, ...(laser !== undefined ? { laser } : {}) });
   cameraFresh = false; lastPilot = step;
   for (let k = 0; k < sensors.length && k < step.sensors.length; k++) sensors[k] = step.sensors[k];
   scene.showPilot(step.waypoint, step.goal);
@@ -608,7 +612,7 @@ function setupEvolvePanel(): void {
 <label class="pilot-field">Escape <select id="pilot-escape"><option value="plain" selected>Plain back-out (measured best)</option><option value="machine">State machine: remembers the turn, sonar as bumper</option></select></label>
 <label class="pilot-field">Captain <select id="pilot-captain"><option value="map" selected>Map captain · maps, plans, Bayesian search</option><option value="heuristic">Heuristic captain</option><option value="none">None · the brain alone</option></select></label>
 <div class="row"><select id="pilot-brain" aria-label="Repository Evolve brain"><option value="">Repository Evolve brain…</option></select><button id="pilot-load-brain">Load</button></div>
-<div class="row pilot-habitat" style="flex-wrap:wrap"><select id="pilot-habitat" aria-label="Evolve habitat" style="min-width:100px;flex:1"><option value="apartment">Flat</option><option value="lawn">Lawn</option><option value="street">Pavement</option></select><input id="pilot-seed" style="width:70px" type="number" min="1" max="999999" value="3" title="Habitat seed" aria-label="Habitat seed"><input id="pilot-clutter" style="width:70px" type="number" min="0" max="1" step="0.1" value="0.6" title="Clutter, 0 to 1" aria-label="Clutter"><input id="pilot-flags" style="width:60px" type="number" min="1" max="3" value="2" title="Flags" aria-label="Flags"></div>
+<div class="row pilot-habitat" style="flex-wrap:wrap"><select id="pilot-habitat" aria-label="Evolve habitat" style="min-width:100px;flex:1"><option value="apartment">Flat</option><option value="lawn">Lawn</option><option value="street">Pavement</option><option value="forest">Forest</option></select><input id="pilot-seed" style="width:70px" type="number" min="1" max="999999" value="3" title="Habitat seed" aria-label="Habitat seed"><input id="pilot-clutter" style="width:70px" type="number" min="0" max="1" step="0.1" value="0.6" title="Clutter, 0 to 1" aria-label="Clutter"><input id="pilot-flags" style="width:60px" type="number" min="1" max="3" value="2" title="Flags" aria-label="Flags"></div>
 <div class="row"><button id="pilot-build">Build Evolve habitat + flags</button><button id="pilot-lean">Set up lean robot</button></div>
 <svg id="pilot-states" viewBox="0 0 320 78" role="img" aria-label="Escape state diagram: drive, back, veer" style="width:100%;max-width:340px;margin:.25rem 0">
   <defs><marker id="pa" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L8 4 L0 8 z" fill="#8fa6a0"/></marker></defs>

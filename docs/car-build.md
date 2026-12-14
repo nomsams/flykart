@@ -1,0 +1,259 @@
+# Building the car: charging bay, planner and what is still missing
+
+Everything here is from the simulator. **Nothing has run on a real car.** The sensors and wiring are in
+[robot-upgrades.md](robot-upgrades.md) ("Laser and gyro") and in the 3D habitat's **Pinout & wires** view.
+
+## What the simulator assumes about your car
+
+Change these if the real one differs, then re-run the tests and scripts named below.
+
+| Assumption | Value | Where |
+|---|---|---|
+| Length x width | 26 x 17 cm | `HALF_LENGTH`, `HALF_WIDTH` in `src/evolve/dock-sim.ts`; `CAR_CHASSIS` in `src/vision/world/world.ts` |
+| Top speed | 33 cm/s (a guess) | `CAR_CHASSIS.vmax` |
+| Drive | left and right wheels separately; it can spin on the spot | `CAR_CHASSIS` |
+| Camera and laser | 12 cm ahead of the centre, facing forward | `DOCK_GEOMETRY` in `src/evolve/dock.ts` |
+
+The motors' dead zone, strength, side pull and the gyro's zero are not assumed: the calibration routine measures them
+(`calibrate` in `src/evolve/body.ts`).
+
+## Which brain to put on the car
+
+**Use the room brain**, copied to `brains/car-room9.json` (48 neurons). On new simulated trials the four candidates could not
+be told apart at driving, and it did best on the drive to the charging bay.
+
+| Brain | Flags, usual bodies (480 runs) | Flags, odd and changing bodies (240) | Reached the bay spot, then docked (60) |
+|---|---|---|---|
+| **Room brain** | 71 % | 61 % | **53, then 52** |
+| Visual racer from the repo | 69 % | 60 % | 45, then 43 |
+| Visual racer after a night of training | 71 % | 62 % | 50, then 48 |
+| The three brains grafted (144 neurons) | 72 % | 61 % | 47, then 45 |
+
+To watch it drive: open the 3D habitat, **Import brain…** and pick that file, press **Build Evolve habitat + flags**, choose the
+**Car** robot and the **Map captain**, then run.
+
+* Differences in flags are within about 3-5 points of chance. The spin-to-face rule below was tuned with the room brain, which
+  favours it in the last column.
+* **Getting stuck for good was rare:** a run ending wedged happened in 0-1 % of runs for all four, with no crashes. Each run
+  still spent 3-7 seconds of up to 100 stuck at some point, and touched things 1-2 times.
+* The weakest case is searching a forest with no direction to go: just over half the flags.
+
+**The night's training (23:48 to 06:10) did not give a better brain.** Four branches were trained with an evolution strategy.
+Three never beat their own starting point; the racer improved on the trials used to pick it, and about 2 points on new ones,
+which is within chance. `runs/car/night1/best.json` is the graft before any training. A likely reason, not tested: each of the
+16 variants in a step was scored on only 8 runs, too few to see small improvements. The captain used when nothing is in
+sight was the map captain, which beat the others by a few points.
+
+## Charging mode: reversing into the bay
+
+The car has nothing that looks backwards, so it watches the room in front while it reverses (`src/evolve/dock.ts`):
+
+* **how far in:** the laser's distance to a wall opposite the bay,
+* **how far to the side:** where a marker card on that wall appears in the camera picture,
+* **how crooked:** the gyro, compared with the wall's direction, which the car finds by swinging the laser across it.
+
+### Build the bay like this
+
+* **Inside width 25 cm** (4 cm free on each side of a 17 cm car). Straight sides about 22 cm long, then opening out over the last
+  10 cm to a **39 cm mouth**. A stop across the back.
+* **Sides and stop lower than the laser and the camera** (under about 4 cm).
+* **A flat, pale wall facing the bay, 75-90 cm from the parked car's centre** and about 1.5 m wide (the simulator used 1.8 m).
+* **A pink card on that wall at camera height**, roughly opposite the bay, about 10 x 10 cm. Where exactly does not matter: it is
+  learned. The simulator treats it as a point seen to about 1 degree; reading it from real frames is not built (the flag detector
+  in `src/evolve/flag-detector.ts` finds that pink).
+
+### Teach it once
+
+Calibrate the car first. Then put it in the bay by hand, nose out, and run `teachDock`. It reads the wall and card, drives 40 cm
+straight out, reads them again and swings. That gives the camera's aim error, the card's offset and the angle of the wall, so
+none of them has to be measured or mounted precisely.
+
+### How well it works (simulated, 150 bays each, a different body each time)
+
+"Docked" means within 3 cm front to back, inside the sides, and within 7 degrees of straight.
+
+| Bay | Docked | Never touched a side |
+|---|---|---|
+| 2.5 cm free each side, 5 cm flare | 146 / 150 | 94 |
+| **4 cm free, 7 cm flare (recommended)** | **150 / 150** | **126** |
+| 5 cm free, 9 cm flare | 150 / 150 | 138 |
+| 4 cm, bodies far from the usual | 146 / 150 | 119 |
+| 4 cm, wall 6 degrees off and card 10 cm aside | 149 / 150 | 128 |
+| 4 cm, wall at 75 cm | 146 / 150 | 131 |
+| 4 cm, wall at 120 cm | 142 / 150 | 96 |
+
+It takes about 23 seconds. The bay's sides do real work: the car ends about 2 cm to one side on average, and it brushes a side in
+roughly one docking of six. Round the ends of the sides, or make them of something that gives. Before it reports "docked" it
+checks that the wall and card look as they did when taught; with something left in the bay it reports failure instead.
+
+**The tail is blind.** A person's foot or a cable behind the car is not seen. A microswitch on the back bumper would cover this;
+it is not in the simulation or the code.
+
+## The planner
+
+The planner says where to go; the brain gets there and avoids what is in the way (`mission` inputs: bearing and strength). For
+charging, the place to name is about 45 cm in front of the parked position. `scripts/car-mission.ts` runs the whole chain.
+
+**Spin to face a new waypoint.** The trained brains barely steer toward a place given only as a direction: one drove for ten
+seconds with the target 90 to 110 degrees to its side. A small rule fixes this (`face` / `PLANNER_FACE` in
+`src/evolve/sense-memory.ts`): spin to face the waypoint when it is new, or after 6 s without getting nearer, and **only while
+nothing is close**.
+
+| Room brain, simulated | Without | With |
+|---|---|---|
+| Reached the spot in front of the bay (nearly empty room, 60 runs) | 39 | **53** |
+| Then docked | 38 of 39 | **52 of 53** |
+| Waypoints among obstacles, forest / rooms (288 runs) | 64 % / 90 % | 64 % / 91 % |
+
+The condition matters: spinning back every time, obstacles or not, cut waypoints reached among obstacles from 78 % to 71 %.
+
+**The planner has to route round walls.** The brain avoids what is in front of it; it does not find its way round a long wall to
+something behind it.
+
+**The car cannot keep track of where it is on its own for long.** With only the gyro, motors and laser its position error is
+about 15 cm after 10 s, 30 cm after 30 s and 65-70 cm after a minute (`scripts/car-planner.ts`). Steering by that
+estimate it reached 58 % of waypoints, against 75 % when told the true direction. A planner that names places on a map needs to see
+the car from outside, for example a webcam above the floor on the same computer. That is not built. A camera on the car looking at the ceiling is another way: see below.
+
+## What the later tests showed (11 December)
+
+The long version, with pictures and widgets, is [the car guide](../public/car-guide.html) (`npm run dev`, then
+`/car-guide.html`). Room brain, paired runs on the same simulated trials; about ±3 points is chance at 480 runs.
+
+**Sensors** (`scripts/car-sensors.ts`, `scripts/car-swap.ts`):
+
+| Flags reached | Ordinary trials | A bad day (noisier camera and sonar, weaker motors) |
+|---|---|---|
+| Everything | 69 % | 50 % |
+| Brain deaf to the sonar | 68 % | 46 % |
+| No laser | 71 % | 45 % |
+| No laser and no gyro | **40 %** | **23 %** |
+| Laser fed into the sonar's input instead | 70 % | 46 % |
+
+* Keep the gyro. Keep the sonar and laser: each is worth a few points only when the camera is poor, which a real one may be.
+* The laser cannot simply take the sonar's place.
+* Near-contacts are spread round the body (front 33 %, left 28 %, back 21 %, right 18 %). Nothing looks backwards.
+* Knowing its true position did not help it find flags (68 %); it only helps with named places.
+
+**Memory** (`scripts/car-tricks.ts`, `scripts/car-longterm.ts`): the one memory that clearly matters is its own last moves,
+used to back out (trapped 4.8 % without, 0.6 % with). Keeping the map, or the map and where flags stood, between drives from
+the same dock gained nothing measurable.
+
+**Position drift** (`scripts/car-drift.ts`) comes mostly from the car overestimating distance (it thinks it went 112 % of what
+it did), less from the gyro. Measure speed on your own floor.
+
+**Tricks on the brain:** a mirror-image twin, a three-brain vote, split views, a centring reflex, removing the "about to be
+stuck" activity, and cutting or boosting single neurons gave nothing that survived new trials. Tuning 23 gains did, barely:
++3.1 ± 2.5 points (`runs/car/tricks/knobs.json`).
+
+**Route memory** (`scripts/car-route-memory.ts`, drawn camera pictures, a point rather than the car): the maze fly's
+Kenyon-cell memory followed a taught route to its end in 8 of 12 flats on an unchanged day, 4-7 of 12 with noise, poor light
+or moved things, and 2 of 12 with no camera. Promising for finding the charger, not proven.
+
+**A second camera looking up** (`scripts/car-ceiling.ts`). Ceiling as described: bare concrete, seams about 120 cm apart
+all running one way, lamps, doorway tops, light changing with the time of day. 96 simulated flats, from a known start:
+
+| Steering by | Typical position error | Named places reached (±7) |
+|---|---|---|
+| Wheels and gyro | 30 cm | 72 % |
+| Seams only | 15 cm (4 across, 13 along) | 79 % |
+| Seams, lamps and doorways | 9-10 cm | 86 % |
+| Kenyon-cell memory, map learned in one drive | 17 cm | 80 % |
+| Kenyon-cell memory, exact map | 9 cm | 76 % |
+| Told its exact position | 0 | 82 % |
+
+It keeps track from a known start; put down somewhere unknown it did not find itself (12 % within 30 cm after a minute).
+The ceiling was drawn from a description, not photographed: check that the real camera can see the seams first. Nothing of
+this is built for the real car.
+
+**Slow links, the gyro, small brains, stacked tricks** (`scripts/car-more.ts`, results in `runs/car/more.txt`; 480 paired
+drives per line, 720 for the stack):
+
+| Change | Flags reached | Against the plain car |
+|---|---|---|
+| Wheel commands 0.1 s late | 66 % | -3.2 ± 3.3 |
+| 0.2 s late | 59 % | -10.1 ± 3.4 |
+| 0.4 s late (knocks 1.4 → 4.7 a drive) | 52 % | -16.6 ± 3.6 |
+| 0.2 s late at 60 % throttle | 60 % | -8.9 ± 3.3 |
+| Camera picture every 0.1 s / 0.2 s | 71 % / 64 % | +2.3 ± 2.2 / -5.0 ± 3.1 |
+| Gyro only feels knocks (no turn measurement) | 41 % | -27.5 ± 3.7 |
+| Felt knock: mark on map / stand 0.3 s / back off 0.4 s | 70 / 69 / 68 % | +0.7 / +0.6 / -0.5 (each ± 2) |
+| Weights in 8 / 6 / 4 / 3 bits | 69 / 68 / 67 / 71 % | no loss visible |
+| Weakest 50 / 75 / 90 % of connections cut | 60 / 64 / 57 % | -9.1 / -4.7 / -12.1 (± 3.5) |
+| 32 / 24 / 16 / 8 of 48 neurons kept | 67 / 70 / 67 / 63 % | -2.1 / +1.6 / -1.5 / -6.4 (± 3) |
+| Knobs tuned; plus zoomed flies / mirror twin / vote / 8 px map (720 drives) | 69; 70 / 71 / 68 / 70 % | +2.1; +2.7 / +3.8 / +1.3 / +3.3 (± 2.7) |
+
+* Keep the loop under about 0.1 s: run the brain on the ESP32-CAM, not over WiFi. Slowing down does not make up for lag.
+* The gyro is worth having as a turn meter. Reacting to a felt knock gained nothing in the simulator, though a BMI160 is still
+  useful for logging knocks on the real car.
+* Weights stored in 3 bits lose nothing (the whole brain is under 1.5 KB). Cutting connections by size hurts. Half the neurons can go
+  (the ones that fire least and are heard least); no retraining was tried.
+* Stacking the tricks gains about 3 to 4 points at most, at the edge of what 720 drives can see.
+* Two slow tests (`stages-new.test.ts` "stamps the robot kit", 83 s; `retention.test.ts` "does not move on", 236 s) exceed
+  the default test timeout on this laptop. They pass when given one: `npx vitest run src/evolve/retention.test.ts src/evolve/stages-new.test.ts --testTimeout=900000`.
+
+## Improvements and brain size (12 December, about 7 hours of simulator time)
+
+All simulated, nothing on a real car. Scripts: `scripts/car-improve.ts`, `car-scale.ts`, `car-final.ts`; tables in `runs/car/improve.txt`, `runs/car/scale/*.txt`, `runs/car/final.txt`.
+
+**Improvements.** Eighteen ideas were screened one at a time on 480 drives, the survivors confirmed on 720 new drives, and three stacks tried on 720 more
+that none of them was picked on (so the stack numbers are not flattered by selection). The plain room brain scores 67-69 % of flags.
+
+* Best single ideas on the confirming drives: mirror-image twin +3.6 ±2.5, camera at 10 frames a second +2.8 ±1.7, three zoomed views +2.4 ±2.5,
+  stuck check after 0.5 s +2.4 ±2.2. Tuning the 23 volume knobs (+1.0 ±2.6) and the finer map (+0.3 ±2.5) shrank to nothing, so those earlier "noise" gains were noise.
+* Clear losers: dropping half the neurons (-3.6 ±3.0), a faster stuck check (-6.4 ±3.1 when screened), the escape state machine, steering smoothing, looking ahead, bee centring.
+* Stacking: mirror + 10 fps camera + 0.5 s stuck check reached 74 % against 67 %: **+7.2 ±2.5**. Adding zoom and knobs did not help further (+7.0).
+  The pieces add up roughly as their sums, so there is no hidden synergy; nothing here is a big jump.
+* Caution: the 10 fps camera is a hardware assumption (the simulator normally varies the frame rate from 5 to 10 a second). Without it the stack is worth less. Run on a car whose camera really manages 10 frames a second, or the gain is not yours.
+* On a bad day (noisier camera and sonar, weak lopsided motors that change mid-drive) the same stack goes from 40 % to 52 %: **+11.5 ±3.8**.
+
+**Brain size.** Evolving large brains from scratch was out of reach on this laptop. Instead random fixed spiking neurons learned only a readout by copying a teacher
+(then corrected while driving themselves). Such a copy cannot beat its teacher; the question is how big it must be to catch up.
+
+| Neurons | copy of the room brain (teacher 69 %) | copy of the stack (teacher 73 %) |
+|---|---|---|
+| 48 | 58 % | 51 % |
+| 96 | 61 % | - |
+| 192 | 67 % | 62-63 % |
+| 384 | 71 % | 70-72 % |
+| 768 | 70 % | 62 % (one of two runs: 27 %, a calibration failure) |
+| 1536 | 60 % (reverse-output scaling hit its floor; probably a bad fit, not proof) | - |
+
+* A few extra neurons change nothing; a brain of the same kind as the 48-neuron one is 11 points short, and the gap closes at roughly 4 times the neurons (about 8 times for the stack). Past that nothing was gained.
+* Head to head on the final drives, usual task: room brain 68 %, small stack 72 % (+4.3 ±2.5), 384 neurons with the room brain's skills and the stack's wrappers 71 %, 384 neurons that copied the stack 67 %.
+* Hard task: room brain 40 %, small stack 52 %, 384 neurons with wrappers 53 % (+12.5 ±3.6), 384 copies of the stack 51 %. The big brain was not measurably better than the small one with the same tricks.
+* Not tested: whether a big brain would do better if it could be evolved or trained end to end instead of copied. The study can only say the 48-neuron brain is not the limit for copying; it cannot say big brains are no better.
+
+## Where the 384 result led
+
+All simulated. Scripts: `car-tune.ts`, `car-ood.ts`, `car-compass.ts`, `car-long.ts`; tables in `runs/car/tune/`, `ood.txt`, `compass.txt`, `long.txt`, `scale/stack768*.txt`.
+
+* **Tuning the 384 brain by driving** (evolution strategies on its 1536 output numbers, 12 generations of 8 pairs x 20 drives): nothing. +1.4 ±2.5 on usual drives, -1.3 ±3.2 on the hard ones. Each generation's score swings between 0.50 and 0.70 because the drives differ, so with 20 drives per candidate the signal is below the noise.
+* **16 more generations under the long rules** (200 s drives, no stall call-off, 8 pairs x 24 drives, starting from the generation-12 brain; `runs/car/tune/tune384long.txt`): still nothing. Exam against the start brain: usual -1.9 ±3.8 (86 % to 84 %), hard +1.3 ±6.2 (67 % to 68 %; the exam used a third of the earlier drive count, so the intervals are wide). 28 generations in all and no sign of progress, so tuning the readout of these neurons by evolution strategies with this noise level does not work.
+* **Places it was not trained on** (lawns and pavements, 240 drives): room brain 76 %, small stack 83 %, 384 copy of the stack 80 %, tuned 384 79 %, 192 copy 69 %, 48 copy 51 %, 768 copy 30 % (21.7 % trapped). The 384 copy generalises as well as the 48-neuron teacher did; the 768 copy does not.
+* **The data explanation for 768 failed.** A 768 copy trained on 288 learning drives (194k moments, about 4x the first attempt) fits 99 % of the teacher's wheel and still scores 61 % (-12.3 ±3.1 against the 73 % teacher). So the shortfall at 768 is not too little data per weight. What is left untested: the readout being ridge-fitted on a reservoir this large (firing 18-19 % of ticks), and the brake-output gain pinned at its 0.5 floor. A bigger brain trained end to end might behave differently; this study cannot say.
+* **A bare compass direction** ("that way", no distance): a perfect compass +8.1 ±4.6, a noisy off-true compass with a drifting gyro +8.5 to +9.0, 40 % jammed +5.0 to +5.6, all against 66 % for exploring with no hint. Exact bearing and distance is +15.6 ±4.6. Raw, gyro-only and fused cannot be told apart at these settings; the errors used were mild (jam windows about 8 s). Stronger errors (bias about 1 rad, jam about 70 %) are not yet tested. The hint works as a direction prior in the map search, not as a flag position: the first version planted a phantom flag and scored -26 to -34.
+* **Is the benchmark measuring the wrong thing?** Partly. The 100 s limit costs about 18 points: the small stack finds 77 % in 100 s with the old rules and 95 % in 300 s without the stall call-off (the call-off alone costs about 2). The ranking between cars did not change, so earlier comparisons stand, but absolute scores are low because of the time limit. Final flags saturate with time, so speed to the flags (share found by 20, 50, 100 s) tells cars apart better than the final share. Longer flag memory (60 s), short-term map memory of 10 s, never forgetting looked-at places, and frontier search each gave 0 to -2 points at 300 s. Memory across trials gave nothing earlier.
+* **Next threshold (a guess).** Copying seems to need about 384 neurons for this teacher; above that nothing gained, and 768 is worse. If a further jump exists it is probably not more neurons in the same recipe but a different sort of input memory (the net sees only the current frame; its membrane decays in about 7 ticks) or training end to end.
+
+**Roles, as the idea was put.** What this simulator can do is: a driver (the brain), a commander that sets the objective and the direction (the map captain plus compass hint), and a critic that notices stuck, circling or lost and overrides (the stuck check and escape logic). A turret and a loader have no job in a flag-finding task. For a pre-defined path, the planner and the docking code are the nearest thing to a "follow a route, then act" mode (not tested as a route-following task); exploring is the default; compass mode is the direction prior above. None of the roles has been tried as separate brains talking to each other; today they are one brain plus hand-written helpers.
+
+## Not built yet
+
+* A program that runs calibration, driving and docking on the real car: reading the sensor board, taking camera frames, sending
+  motor commands. The pieces are written as plain functions with a "one step in, one command out" shape for this.
+* Finding the marker card in real frames for docking (the detector exists, the connection does not).
+* The brain on the ESP32-CAM itself. It fits (about 70 KB for the camera network and 14-100 KB for a brain, against 520 KB of
+  memory plus PSRAM), but the code is not written, so today a computer does the thinking.
+* Running the sensor board's firmware. `firmware/sensor-hub/sensor-hub.ino` compiles for a generic ESP32 (23 % of its
+  program space) but has not been run with the sensors attached.
+* What the camera really sees. Training uses the true distances with noise added; a real camera in a real room will do worse, by
+  an amount nobody has measured.
+
+## Suggested order for the build
+
+1. Wire the car as drawn, plus the sensor board. Check each sensor alone: sonar, laser, gyro, camera.
+2. Write the live link (computer reads the sensors and camera, sends motor commands). Test with the wheels off the ground.
+3. Run the calibration facing a wall.
+4. Drive with the trained brain in an open, soft-edged space, hand near the switch.
+5. Build the bay, teach it, dock.

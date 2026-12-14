@@ -110,6 +110,55 @@ milliseconds a frame, so the frame rate is set by the camera, not by the thinkin
 
 See the README section "The lean robot" for the table and what each version of the bumper did.
 
+## Laser and gyro: the "sensors" robot
+
+`SENSOR_KIT` (the Evolve page and 3D habitat's **Laser + gyro**, `--kit=sensors`) is the lean robot plus a forward time-of-flight
+laser and a BMI160. It is simulated; **none of it has run on the real robot**, and the live link from these two sensors to the
+program that drives the car is not built.
+
+### Parts
+
+* **Laser.** The listing (a 2-400 cm "IIC TTL" waterproof module) matches the DYP-R01 family. Check which one arrived: only the
+  **CW** variant is I2C (UW and TW are UART, GDW is a switch output). The simulation assumes a 19 degree beam, a reading 15 times
+  a second, about 2.4 m of range on white and 1 m on black, and less in sunlight.
+* **Mounting: facing FORWARD**, level, next to the sonar, about 6.5 cm above the floor and 12 cm ahead of the centre, with nothing
+  of the car in its beam.
+* **BMI160.** Flat and rigidly fixed, near the centre. Only the yaw rate is used, plus knocks from the accelerometer.
+* **SW-420 vibration module: leave it out.** The BMI160 already feels knocks.
+
+### Wiring: a second board
+
+The ESP32-CAM has no free pins for an I2C bus: GPIO1/3 carry the USB serial link that brings the brain's commands, and the others
+drive the motors, the sonar and the camera. (An earlier suggestion to use GPIO1/3 was wrong.) Put both sensors on a small second
+3.3 V board (ESP32 or RP2040) with its own USB cable, or one wire from its TX into the ESP32-CAM's GPIO33.
+`firmware/sensor-hub/sensor-hub.ino` reads both and prints one line 30 times a second; **it compiles for a generic ESP32 but has not run on hardware**.
+
+| Laser wire | Connect to |
+|---|---|
+| red | 3.3 V (the I2C level follows the supply; reversing red and black destroys it) |
+| black | GND |
+| yellow (printed RX) | SCL |
+| green (printed TX) | SDA |
+
+SDA and SCL need 3-10 k pull-ups to 3.3 V (many BMI160 boards already carry them).
+
+### Calibrating a car
+
+`calibrate` in `src/evolve/body.ts` takes about half a minute. Put the car facing a pale wall about a metre away, out of direct
+sun, with half a metre free on both sides. It stands still (gyro zero), raises the motor duty until it moves, drives toward the wall
+and back at two duties (dead zone and speed), then arcs right and left (steering strength and side pull). It says when it failed.
+It runs against the simulated car only: to run it on the real one, something has to pass its motor commands to the ESP32-CAM and
+the hub's lines back, which is not written yet.
+
+### What the software does with them
+
+* **Laser filter.** Predicts the next reading from the car's own motion. One or two jumps (an edge, something crossing) are ignored,
+  three that agree are accepted as something new. A distance changing in a way the car's motion cannot explain is a moving object:
+  it is kept out of the speed estimate, and the car waits while one comes at its nose.
+* **Body model.** Predicts the next turn and speed from the motor command, compares with the gyro and the laser, and corrects:
+  it adjusts its estimate of this body, scales the command to suit, slows down for a while when the body stops behaving as
+  learned, and backs out when it should be moving and is not.
+
 ## Things to check before buying
 
 * **Pins.** The ESP32-CAM has few free GPIOs once the camera is running, and the SD-card pins are shared. An I2C gyro and an SPI

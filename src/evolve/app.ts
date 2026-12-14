@@ -22,7 +22,7 @@ import { DEFAULT_CAPTAIN } from "./captain";
 import { DEFAULT_MAP_CAPTAIN } from "./map-captain";
 import { waypointCourse } from "./courses";
 import { lifeFlags } from "./life";
-import { applyKit, BASE_KIT, LEAN_KIT, UPGRADED_KIT } from "./reality";
+import { applyKit, BASE_KIT, CAR_KIT, LEAN_KIT, SENSOR_KIT, UPGRADED_KIT } from "./reality";
 import { memoryFor } from "./sense-memory";
 import { runEpisode } from "./drive";
 import { deleteRun, listRuns, loadRun, saveRun } from "./store";
@@ -518,7 +518,7 @@ function populateWatchBrains(): void {
 /** The page's robot choice. */
 function kitChoice(): typeof BASE_KIT {
   const v = $<HTMLSelectElement>("evo-kit").value;
-  return v === "upgraded" ? UPGRADED_KIT : v === "lean" ? LEAN_KIT : BASE_KIT;
+  return v === "upgraded" ? UPGRADED_KIT : v === "sensors" ? SENSOR_KIT : v === "car" ? CAR_KIT : v === "lean" ? LEAN_KIT : BASE_KIT;
 }
 
 /**
@@ -538,7 +538,7 @@ async function openInRobot(): Promise<void> {
     brain: brainFile(brain, { fitness: 0, generation: 0, label: `handed over from Evolve (${id || "seed"})`, run: $<HTMLInputElement>("evo-name").value || "evolve" }),
     scenario: { ...spec.scenario, goals: Math.min(3, spec.scenario.goals), maxTicks: Math.max(spec.scenario.maxTicks, 9000) },
     // The stage's own robot when it has one and the run chose the robot as built (stage 8); the 3D page has the three robots.
-    kit: kitValue === "base" && stage.kit ? "upgraded" : kitValue, captain: stage.kind === "life" ? "map" : mode, escape: $<HTMLInputElement>("evo-smart-escape").checked ? "machine" : "plain",
+    kit: kitValue === "base" && stage.kit ? (stage.kit.laser ? "sensors" : "upgraded") : kitValue, captain: stage.kind === "life" ? "map" : mode, escape: $<HTMLInputElement>("evo-smart-escape").checked ? "machine" : "plain",
   };
   try { localStorage.setItem("flykart-evolve-handoff", JSON.stringify(handoff)); } catch { setStatus("This browser does not allow local storage, so the trial cannot be handed over."); return; }
   window.open(`${import.meta.env.BASE_URL}robot.html?evolve=1`, "_blank");

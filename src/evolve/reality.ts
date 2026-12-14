@@ -8,7 +8,7 @@
 import { Random, gaussian } from "../vision/rng";
 import { NOISE_LEVELS, NoiseSpec, blendNoise } from "../vision/interface";
 import { HC_SR04, type SonarSpec } from "../vision/robot";
-import { IDEAL_PLANT, type PlantSpec } from "../vision/world/world";
+import { CAR_CHASSIS, IDEAL_PLANT, type PlantSpec } from "../vision/world/world";
 
 export type Reality = {
   severity: number;
@@ -36,6 +36,10 @@ export type Reality = {
   gyroDrift?: number;
   /** A front bumper switch: pressed while the robot touches something and drives forward. */
   bumper?: boolean;
+  /** A forward laser ranger and a gyro reporting its yaw rate (range-sensors.ts), with the daylight and the roughness of the ground they work in (0..1). */
+  laser?: boolean; imu?: boolean; sun?: number; rough?: number;
+  /** The body changes in the middle of the trial (a tired motor, a twig in a wheel): from `tick` on, these values replace the plant's. */
+  change?: { tick: number; plant: Partial<PlantSpec> };
 };
 
 /**
@@ -49,6 +53,10 @@ export type RobotKit = {
   flagDetector: number; gyro: boolean; flow: boolean;
   /** A collision sensor: a front bumper switch (a microswitch behind the front bumper). */
   bumper?: boolean;
+  /** A forward laser ranger (time of flight), and a BMI160 gyro: see range-sensors.ts and body.ts. */
+  laser?: boolean; imu?: boolean;
+  /** The car being built (a motor on each side, rectangular body: world.ts, CAR_CHASSIS) instead of the original round kart. */
+  car?: boolean;
   /** Map cell size the robot can afford for its map captain, in px (8 reference, 16 for the ESP32's own RAM). */
   mapCell?: number;
 };
@@ -62,6 +70,39 @@ export const UPGRADED_KIT: RobotKit = { flagDetector: 3.33, gyro: true, flow: tr
  * in the ESP32's own RAM. See docs/robot-upgrades.md for the budget.
  */
 export const LEAN_KIT: RobotKit = { flagDetector: 3.33, gyro: false, flow: false, mapCell: 16 };
+/** The parts the user has: the camera, the HC-SR04, a forward laser and a BMI160. No optical flow, no encoders. */
+export const SENSOR_KIT: RobotKit = { flagDetector: 3.33, gyro: false, flow: false, laser: true, imu: true, mapCell: 16 };
+/** The sensors robot with the car's own body and drive. */
+export const CAR_KIT: RobotKit = { ...SENSOR_KIT, car: true };
+
+/**
+ * Give the reality a body of its own: another weight, wheel spacing, motors and battery. `spread` 1 covers the bodies the
+ * robot is trained across; above 1 reaches bodies it never saw.
+ */
+export function varyBody(reality: Reality, random: Random, spread: number): Reality {
+  const wide = (sigma: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, Math.exp(gaussian(random) * sigma * spread)));
+  const p = reality.plant;
+  reality.plant = {
+    ...p,
+    turnScale: wide(0.35, 0.4, 2.2),
+    powerScale: wide(0.28, 0.5, 1.7) * Math.max(0.85, p.powerScale),
+    steerBias: Math.max(-0.35, Math.min(0.35, gaussian(random) * 0.12 * spread)),
+    deadband: Math.max(0, Math.min(0.4, between(random, 0.02, 0.06 + 0.22 * spread))),
+    motorLag: Math.exp(-1 / 30 / Math.max(0.03, between(random, 0.05, 0.1 + 0.2 * spread))),
+  };
+  return reality;
+}
+
+/** Something happens to the body 10 to 25 seconds in: it pulls to one side, and turns and drives more weakly. */
+export function changeBody(reality: Reality, random: Random): Reality {
+  const p = reality.plant, side = random() < 0.5 ? -1 : 1;
+  reality.change = {
+    tick: 300 + Math.floor(random() * 450),
+    plant: { steerBias: Math.max(-0.45, Math.min(0.45, p.steerBias + side * between(random, 0.18, 0.3))), turnScale: (p.turnScale ?? 1) * between(random, 0.55, 0.8), powerScale: p.powerScale * between(random, 0.65, 0.85) },
+  };
+  return reality;
+}
+
 /** Fit a robot kit to a drawn reality. */
 export function applyKit(reality: Reality, kit: RobotKit | undefined): Reality {
   if (!kit) return reality;
@@ -69,13 +110,16 @@ export function applyKit(reality: Reality, kit: RobotKit | undefined): Reality {
   if (kit.flow) { reality.speedFeedback = "measured"; reality.flowNoise = 0.06; }
   if (kit.gyro) reality.gyroDrift = 0.0016;
   if (kit.bumper) reality.bumper = true;
+  if (kit.laser) reality.laser = true;
+  if (kit.imu) reality.imu = true;
+  if (kit.car) reality.plant = { ...reality.plant, chassis: CAR_CHASSIS };
   return reality;
 }
 export function validateKit(raw: unknown): RobotKit {
   const k = (raw ?? {}) as Partial<RobotKit>;
   return {
     flagDetector: typeof k.flagDetector === "number" && Number.isFinite(k.flagDetector) ? Math.max(1, Math.min(6, k.flagDetector)) : 1, gyro: k.gyro === true, flow: k.flow === true,
-    ...(k.bumper === true ? { bumper: true } : {}), ...(typeof k.mapCell === "number" ? { mapCell: k.mapCell >= 12 ? 16 : 8 } : {}),
+    ...(k.bumper === true ? { bumper: true } : {}), ...(k.laser === true ? { laser: true } : {}), ...(k.imu === true ? { imu: true } : {}), ...(k.car === true ? { car: true } : {}), ...(typeof k.mapCell === "number" ? { mapCell: k.mapCell >= 12 ? 16 : 8 } : {}),
   };
 }
 

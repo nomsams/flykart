@@ -211,7 +211,7 @@ export class EvolutionEngine {
       evaluate: (brains, cases) => backend.evaluate(brains, cases.map((c) => ({
         ...c, ...(state.config.rayStepDeg && state.config.rayStepDeg !== 2 ? { rayStepDeg: state.config.rayStepDeg } : {}),
         ...(state.config.realityRanges ? { realityRanges: state.config.realityRanges } : {}), ...(state.config.senseMemory ? { senseMemory: memoryFor(true, state.config.captain, state.config.mapCaptain, state.config.smartEscape) } : {}),
-        ...(state.config.kit && (state.config.kit.flagDetector > 1 || state.config.kit.gyro || state.config.kit.flow) ? { kit: validateKit(state.config.kit) } : {}),
+        ...(state.config.kit && (state.config.kit.flagDetector > 1 || state.config.kit.gyro || state.config.kit.flow || state.config.kit.laser || state.config.kit.imu) ? { kit: validateKit(state.config.kit) } : {}),
       }))),
       close: () => backend.close?.(),
     };

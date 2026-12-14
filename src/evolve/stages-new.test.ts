@@ -42,8 +42,8 @@ describe("the robot kit", () => {
 });
 
 describe("driver school and living in one place", () => {
-  it("are the last two stages, after the six search stages", () => {
-    expect(STAGES.length).toBe(8);
+  it("follow the six search stages, before the forest", () => {
+    expect(STAGES.length).toBe(9);
     expect(SCHOOL).toBe(6); expect(LIFE).toBe(7);
     expect(STAGES.slice(0, 6).every((s) => (s.kind ?? "search") === "search")).toBe(true);
     expect(STAGES[LIFE].kit).toEqual(UPGRADED_KIT);

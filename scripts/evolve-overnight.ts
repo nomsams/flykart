@@ -17,7 +17,7 @@
 // --retain=0.8 (a stage counts as mastered only if the earlier ones are kept at 80 %; 0 = do not check),
 // --kenyon=0.5 (share of each new layer's neurons that are Kenyon-style: sparse, quiet, pattern-detecting)
 // --no-captain (no heuristic captain: the brain alone decides where to go), --guided-share 0.25 (share of training trials run as driver school)
-// --captain=heuristic|map|none (map: the captain that maps, plans and searches the Bayesian way), --smart-escape (the escape state machine with the sonar as the bumper, an experiment), --kit=base|lean|upgraded (the robot: as built;
+// --captain=heuristic|map|none (map: the captain that maps, plans and searches the Bayesian way), --smart-escape (the escape state machine with the sonar as the bumper, an experiment), --kit=base|lean|upgraded|sensors (the robot: as built;
 // lean = camera at 160 x 120, sonar and a front bumper switch only; upgraded = lean + a gyro and an optical-flow sensor). Stages 7 (driver school) and 8 (living in one place) follow stage 6.
 // --no-memory (the raw senses: no remembered flag and no back-out reflex in front of the brain)
 // (the older rule: a couple more climbs, then on regardless).
@@ -31,7 +31,7 @@ import { Worker } from "node:worker_threads";
 import { spawn } from "node:child_process";
 import { cpus, setPriority, constants as osConstants } from "node:os";
 import { DEFAULT_PROFILE, PROFILES, type ProfileId } from "../src/evolve/profiles";
-import { BASE_KIT, LEAN_KIT, UPGRADED_KIT, validateRanges } from "../src/evolve/reality";
+import { BASE_KIT, CAR_KIT, LEAN_KIT, SENSOR_KIT, UPGRADED_KIT, validateRanges } from "../src/evolve/reality";
 import { DEFAULT_CAPTAIN } from "../src/evolve/captain";
 import { DEFAULT_MAP_CAPTAIN } from "../src/evolve/map-captain";
 import type { BrainSnapshot } from "../src/core";
@@ -69,6 +69,8 @@ const applyChoices = (c: Partial<EngineConfig>): void => {
   if (mode === "map") { c.captain = null; c.mapCaptain = DEFAULT_MAP_CAPTAIN; }
   if (args.get("kit") === "upgraded") c.kit = UPGRADED_KIT;
   if (args.get("kit") === "lean") c.kit = LEAN_KIT;
+  if (args.get("kit") === "sensors") c.kit = SENSOR_KIT;
+  if (args.get("kit") === "car") c.kit = CAR_KIT;
   if (args.get("smart-escape") === "true") c.smartEscape = true;
   if (args.get("kit") === "base") c.kit = BASE_KIT;
 };

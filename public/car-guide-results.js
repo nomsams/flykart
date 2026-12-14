@@ -1,0 +1,61 @@
+// Numbers for car-guide.html, copied from the logs in runs/car/ (simulation, December 2026).
+// Share charts: {rows:[{name, value}]}. Change charts: {kind:"gain", rows:[{name, gain, ci}]} in points of flags reached.
+window.CAR_RESULTS = {
+  sensors: { rows: [
+    { name: "Everything", value: 69, mark: "base" },
+    { name: "Brain deaf to the sonar", value: 68 },
+    { name: "Laser not shown to the brain", value: 70 },
+    { name: "No laser", value: 71 },
+    { name: "Told exactly where it is", value: 68 },
+    { name: "No laser and no gyro", value: 40, mark: "bad" },
+    { name: "Camera only", value: 42, mark: "bad" },
+  ], note: "The first five are all within luck of each other." },
+  sensorsBad: { rows: [
+    { name: "Everything", value: 50, mark: "base" },
+    { name: "Brain deaf to the sonar", value: 46 },
+    { name: "Laser not shown to the brain", value: 46 },
+    { name: "No laser", value: 45 },
+    { name: "No laser and no gyro", value: 23, mark: "bad" },
+    { name: "Camera only", value: 24, mark: "bad" },
+  ], note: "With a poor camera, the sonar and the laser are each worth about 4 or 5 points." },
+  swap: { rows: [
+    { name: "Sonar, as now", value: 69, mark: "base" },
+    { name: "Laser on the sonar's input", value: 70 },
+    { name: "Nothing on the sonar's input", value: 68 },
+  ], note: "No difference you can tell from luck." },
+  swapBad: { rows: [
+    { name: "Sonar, as now", value: 50, mark: "base" },
+    { name: "Laser on the sonar's input", value: 46 },
+    { name: "Nothing on the sonar's input", value: 46 },
+  ], note: "On a bad day the laser there is as good as nothing." },
+  sides: { rows: [
+    { name: "Front", value: 33 },
+    { name: "Left side", value: 28 },
+    { name: "Back", value: 21 },
+    { name: "Right side", value: 18 },
+  ] },
+  memory: { kind: "gain", rows: [
+    { name: "Neurons no longer feed each other", gain: -1.4, ci: 3.3 },
+    { name: "That feedback doubled", gain: 1.8, ci: 2.9 },
+    { name: "Forgets a lost flag at once", gain: 0.3, ci: 0.5 },
+    { name: "Remembers a flag for 20 s", gain: 0.2, ci: 0.4 },
+    { name: "No map at all", gain: -2.3, ci: 3.3 },
+    { name: "A tiny map instead", gain: 2.0, ci: 3.2 },
+    { name: "Map four times finer", gain: 2.5, ci: 3.0 },
+    { name: "Forgets its own path when stuck", gain: -2.0, ci: 2.9 },
+  ], note: "Flags hide the biggest effect. Without the memory of its own last moves the car ended a drive trapped 4.8% of the time instead of 0.6%, and hit things 3.8 times a drive instead of 1.4." },
+  tricks: { kind: "gain", rows: [
+    { name: "Mirror twin", gain: 1.3, ci: 3.2 },
+    { name: "Three brains vote", gain: 1.9, ci: 3.1 },
+    { name: "Three flies, a third of the view each", gain: 0.2, ci: 3.2 },
+    { name: "Three zoomed flies, first try", gain: 3.4, ci: 3.0 },
+    { name: "Three zoomed flies, 720 new drives", gain: 1.3, ci: 2.3 },
+    { name: "Centring reflex, gentle", gain: -1.4, ci: 3.0 },
+    { name: "Centring reflex, strong", gain: -5.9, ci: 3.3 },
+    { name: "“About to be stuck” pattern removed", gain: -3.8, ci: 3.3 },
+    { name: "Those five neurons removed", gain: -4.3, ci: 3.3 },
+    { name: "Best single neuron cut, new drives", gain: 2.0, ci: 2.5 },
+    { name: "Best four neuron changes, new drives", gain: 1.8, ci: 2.4 },
+    { name: "23 volume knobs tuned, new drives", gain: 3.1, ci: 2.5 },
+  ], note: "A line that crosses zero is not proven either way. The first-try zoom result looked proven and was not." },
+};

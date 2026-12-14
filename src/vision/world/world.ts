@@ -33,7 +33,9 @@ export const SECTOR_RANGE = 220;
 
 export type Surface = "grass" | "sand" | "mud" | "water" | "asphalt" | "pavement" | "parquet" | "tile" | "carpet";
 /** A compound prop (`kind: "prop"`) carries its own `parts`; `radius` is then its bounding radius and `height` its tallest part. */
-export type Obstacle = { x: number; y: number; radius: number; kind: typeof OBJECT_KINDS[number]; height: number; tone: number; clearance?:number;sonarSurface?:SonarSurface;parts?:PropPart[];label?:string };
+export type Obstacle = { x: number; y: number; radius: number; kind: typeof OBJECT_KINDS[number]; height: number; tone: number; clearance?:number;sonarSurface?:SonarSurface;parts?:PropPart[];label?:string;walk?:Walk };
+/** A thing that moves by itself (a dog, a person): back and forth between two points at `speed` px/s, resting `rest` seconds at each end. `s` is where it is, 0..2. */
+export type Walk = { x0: number; y0: number; x1: number; y1: number; speed: number; rest: number; s: number; waiting: number };
 export type Patch = { x: number; y: number; radius: number; kind: Exclude<Surface, "grass"> };
 /** A rectangular floor area (a room's parquet, a pavement strip). Later zones paint over earlier ones; patches paint over zones. */
 export type Zone = { x0: number; y0: number; x1: number; y1: number; kind: Surface };
@@ -145,7 +147,17 @@ export function clearanceScan(world: WorldDef, x: number, y: number, heading: nu
  * left and a right side that are not identical, a battery that sags, a driver chip with latency and a rough floor.
  * Applied between the controller's command and the physics; every field at its neutral value gives the original behaviour.
  */
+/**
+ * The robot being built, as the simulator drives it when a plant carries it: left and right wheel pairs (it steers by their
+ * difference and can spin on the spot) and a rectangular body whose corners catch. 1 px = 1.1 cm: 26 x 17 cm, wheels 14.3 cm
+ * apart. The speed is a guess of about 33 cm/s under load (the 180 rpm motors would give 43 at best); trials vary it widely and
+ * the calibration routine measures the real one.
+ */
+export type Chassis = { vmax: number; track: number; turnGain: number; turnGrip: number; halfLength: number; halfWidth: number };
+export const CAR_CHASSIS: Chassis = { vmax: 30, track: 13, turnGain: 0.55, turnGrip: 0.72, halfLength: 11.8, halfWidth: 7.7 };
 export type PlantSpec = {
+  /** Absent: the original round kart that steers like a car. */
+  chassis?: Chassis;
   steerGain: number; steerBias: number; powerScale: number; brakeScale: number;
   /** Throttle (0..1) below which the motors do not turn at all. */
   deadband: number;
@@ -153,6 +165,8 @@ export type PlantSpec = {
   motorLag: number;
   delayTicks: number;
   gripScale: number; dragScale: number;
+  /** How fast this body turns for a given wheel command (a different wheel spacing or weight); 1 or absent = the nominal body. */
+  turnScale?: number;
 };
 export const IDEAL_PLANT: PlantSpec = { steerGain: 1, steerBias: 0, powerScale: 1, brakeScale: 1, deadband: 0, motorLag: 0, delayTicks: 0, gripScale: 1, dragScale: 1 };
 
@@ -191,6 +205,7 @@ export class WorldSim {
   readonly plant: PlantSpec | null;
   private readonly commandQueue: Action[] = [];
   private motorThrottle = 0; private motorReverse = 0;
+  private wheelLeft = 0; private wheelRight = 0;
 
   constructor(seed: number, options: { plant?: PlantSpec | null; goalRewards?:GoalRewards; density?: number; maxTicks?: number; world?:WorldDef; start?:{x:number;y:number;heading:number}; goal?:GoalPoint; goals?:GoalPoint[]; goalPreset?:GoalPreset; goalCount?:GoalCount; goalRadius?:number; goalLimit?:number; hiddenGoalAngle?:number } = {}) {
     this.world = options.world ? structuredClone(options.world) : generateWorld(seed, options.density ?? 0.6);
@@ -303,6 +318,63 @@ export class WorldSim {
     return { steer: clamp(delayed.steer * plant.steerGain + plant.steerBias, -1, 1), throttle: this.motorThrottle, brake: clamp(delayed.brake * plant.brakeScale, 0, 1), reverse: this.motorReverse };
   }
 
+  /** One tick of the rectangular, two-sided-drive car: wheel speeds, motion, and what its footprint runs into. */
+  private stepChassis(command: Action, plant: PlantSpec, c: Chassis, grip: number, drag: number): void {
+    const { kart, status, world } = this;
+    this.commandQueue.push(command);
+    const d = this.commandQueue.length > plant.delayTicks ? this.commandQueue.shift()! : { steer: 0, throttle: 0, brake: 0, reverse: 0 };
+    const brake = clamp(d.brake, 0, 1), drive = (clamp(d.throttle, 0, 1) - clamp(d.reverse ?? 0, 0, 1)) * (1 - brake), pivot = clamp(d.pivot ?? 0, -1, 1);
+    // The kart's convention is kept: with drive negative the same steering swings the other way.
+    const turn = clamp(d.steer * plant.steerGain, -1, 1) * c.turnGain * drive;
+    const left = pivot ? pivot : clamp(drive + turn, -1, 1), right = pivot ? -pivot : clamp(drive - turn, -1, 1);
+    const duty = (u: number): number => { const a = Math.abs(u); return a <= plant.deadband ? 0 : Math.sign(u) * (a - plant.deadband) / (1 - plant.deadband); };
+    // Unequal motors pull to one side (steerBias).
+    const targetLeft = duty(left) * c.vmax * plant.powerScale * (1 + 0.25 * plant.steerBias), targetRight = duty(right) * c.vmax * plant.powerScale * (1 - 0.25 * plant.steerBias);
+    const keep = brake > 0.5 ? 0.6 : Math.max(Math.exp(-STEP / 0.16), clamp(plant.motorLag, 0, 0.95));
+    this.wheelLeft += (targetLeft - this.wheelLeft) * (1 - keep); this.wheelRight += (targetRight - this.wheelRight) * (1 - keep);
+    let v = (this.wheelLeft + this.wheelRight) / 2 * (1 - Math.min(0.5, 6 * drag * plant.dragScale));
+    if (world.obstacles.some(o => floorItem(o) && Math.hypot(kart.x - o.x, kart.y - o.y) < o.radius)) v *= 0.8;
+    const yaw = (this.wheelLeft - this.wheelRight) / c.track * c.turnGrip * grip * (plant.turnScale ?? 1);
+    const half = c.halfLength - c.halfWidth;
+    type Touch = { nx: number; ny: number; depth: number; o?: WorldDef['obstacles'][number] };
+    const touching = (x: number, y: number, h: number): Touch | null => {
+      const cos = Math.cos(h), sin = Math.sin(h), face = world.half - FENCE_HALF_THICKNESS - c.halfWidth;
+      for (const off of [half, 0, -half]) {
+        const px = x + cos * off, py = y + sin * off;
+        if (Math.abs(px) > face) return { nx: -Math.sign(px), ny: 0, depth: Math.abs(px) - face };
+        if (Math.abs(py) > face) return { nx: 0, ny: -Math.sign(py), depth: Math.abs(py) - face };
+        for (const o of world.obstacles) {
+          if (o.parts && Math.hypot(px - o.x, py - o.y) > o.radius + c.halfWidth + 2) continue;
+          for (const b of solids(o)) { const hit = contact(b, px, py, c.halfWidth); if (hit) return { nx: hit.nx, ny: hit.ny, depth: hit.depth, o }; }
+        }
+      }
+      return null;
+    };
+    // Something walked or was pushed into the car, or it started overlapping: move out first.
+    for (let i = 0; i < 4; i += 1) { const t = touching(kart.x, kart.y, kart.heading); if (!t) break; kart.x += t.nx * (t.depth + 0.1); kart.y += t.ny * (t.depth + 0.1); }
+    const x = kart.x, y = kart.y, h = kart.heading, h1 = h + yaw * STEP;
+    const dx = Math.cos(h + yaw * STEP / 2) * v * STEP, dy = Math.sin(h + yaw * STEP / 2) * v * STEP;
+    const first = touching(x + dx, y + dy, h1);
+    let pose = { x: x + dx, y: y + dy, h: h1 }, hit = false, pain = 0;
+    if (first) {
+      hit = true;
+      const closing = Math.max(0, -(dx * first.nx + dy * first.ny) / STEP);
+      if (first.o && movable(first.o)) {
+        const push = Math.min(first.depth + 0.3, Math.abs(v) * STEP * 0.65), ox = first.o.x - first.nx * push, oy = first.o.y - first.ny * push;
+        if (push > 0 && !blocked(world, ox, oy, first.o.radius, first.o) && surfaceAt(world, ox, oy) !== 'water') { first.o.x = ox; first.o.y = oy; }
+        pain = 0.3 * (0.05 + 0.95 * (closing / 90) ** 2);
+      } else pain = 0.05 + 0.95 * (closing / 90) ** 2;
+      // Slide along what it met, then without turning, then only turn, and failing all that stay: a caught corner.
+      const into = Math.min(0, dx * first.nx + dy * first.ny), sx = dx - into * first.nx, sy = dy - into * first.ny;
+      pose = [{ x: x + sx, y: y + sy, h: h1 }, { x: x + sx, y: y + sy, h }, { x, y, h: h1 }].find(p => !touching(p.x, p.y, p.h)) ?? { x, y, h };
+    }
+    kart.x = pose.x; kart.y = pose.y; kart.heading = pose.h;
+    kart.speed = ((pose.x - x) * Math.cos(pose.h) + (pose.y - y) * Math.sin(pose.h)) / STEP;
+    kart.yaw = (pose.h - h) / STEP; kart.steering = d.steer;
+    status.ticks += 1; this.cooldown = Math.max(0, this.cooldown - 1);
+    this.settle(command, status.distanceToGoal, { x, y }, hit, pain);
+  }
+
   step(action: Action): void {
     if (this.done) return;
     const { kart, status, world } = this;
@@ -310,11 +382,12 @@ export class WorldSim {
     const physics = SURFACE_PHYSICS[surface], plant = this.plant;
     const grip = physics.grip * (plant ? plant.gripScale : 1);
     const commanded = action;
+    if (plant?.chassis) { this.stepChassis(action, plant, plant.chassis, grip, physics.drag); return; }
     if (plant) action = this.throughPlant(action, plant);
     const requested = clamp(action.steer, -1, 1);
     kart.steering += (requested - kart.steering) * 0.24; if (Math.abs(kart.steering) < 1e-4) kart.steering = 0;
     const lowSpeed = clamp(Math.abs(kart.speed) / 18, 0.18, 1);
-    const turn = kart.steering * (0.65 + Math.abs(kart.speed) / 150) * grip * (kart.speed < -0.5 ? -1 : 1) * lowSpeed * STEP;
+    const turn = kart.steering * (0.65 + Math.abs(kart.speed) / 150) * grip * (plant?.turnScale ?? 1) * (kart.speed < -0.5 ? -1 : 1) * lowSpeed * STEP;
     kart.heading += turn; kart.yaw = turn / STEP;
     const throttle = clamp(action.throttle, 0, 1), reverse = clamp(action.reverse ?? 0, 0, 1), brake = clamp(action.brake, 0, 1);
     let acceleration = throttle * 55 - reverse * 45 - kart.speed * 0.23 * (plant ? plant.dragScale : 1);
@@ -345,8 +418,14 @@ export class WorldSim {
     const limit=this.fenceLimits();
     if (Math.abs(kart.x) > limit.x) { kart.x = Math.sign(kart.x) * limit.x; hit = true;contactPain=Math.max(contactPain,.05+.95*(kart.speed*Math.cos(kart.heading)/90)**2); }
     if (Math.abs(kart.y) > limit.y) { kart.y = Math.sign(kart.y) * limit.y; hit = true;contactPain=Math.max(contactPain,.05+.95*(kart.speed*Math.sin(kart.heading)/90)**2); }
+    if (hit) kart.speed *= 0.3;
+    this.settle(commanded, before, arrivalFrom, hit, contactPain);
+  }
+
+  /** What follows any motion: pain and crashes, water, progress and arrivals. */
+  private settle(commanded: Action, before: number, arrivalFrom: { x: number; y: number }, hit: boolean, contactPain: number): void {
+    const { kart, status, world } = this;
     if (hit) {
-      kart.speed *= 0.3;
       if (this.cooldown === 0) { status.collisions += 1;status.pain+=contactPain; status.score -= 12*contactPain; this.cooldown = 8; }
       if (status.pain >= 8) { status.crashed = true; status.crashReason = "accumulated impact pain"; }
     }

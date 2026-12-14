@@ -12,7 +12,7 @@ import { makeObject, type ObjectPart, type WorldObject } from "./model";
 const M = CM_PER_PIXEL / 100;
 const hex = (c: [number, number, number] | undefined, fallback = 0x9a9a9a): number => (c ? (Math.round(c[0] * 255) << 16) | (Math.round(c[1] * 255) << 8) | Math.round(c[2] * 255) : fallback);
 const FLOOR_HEX: Record<string, number> = { grass: 0x4f9a4a, sand: 0xd8c48a, mud: 0x7b5b38, water: 0x2f78b8, asphalt: 0x44474c, pavement: 0xb4b3ad, parquet: 0xc99a63, tile: 0x4a4d52, carpet: 0x9c5f58 };
-export const HABITAT_FLOOR: Record<HabitatKind, string> = { lawn: "#4f9a4a", street: "#b4b3ad", apartment: "#c99a63" };
+export const HABITAT_FLOOR: Record<HabitatKind, string> = { lawn: "#4f9a4a", street: "#b4b3ad", apartment: "#c99a63", forest: "#5b5a34" };
 
 function convert(p: PropPart, ox: number, oy: number): ObjectPart {
   const round = p.shape === "cyl";

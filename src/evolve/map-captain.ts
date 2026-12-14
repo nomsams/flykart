@@ -29,6 +29,10 @@ export type MapCaptainParams = {
   edge: number;
   /** Map cell size in px (1 px = 1.1 cm). 8 is the reference; 16 needs a quarter of the memory (it fits the ESP32's own RAM). */
   cell?: number;
+  /** Ticks a flag seen once is still believed to be there when out of sight (default 600, 20 s). */
+  flagMemory?: number;
+  /** How fast the belief in places already looked at comes back, per 3 ticks (default 0.0008: a look is half forgotten in about 2 minutes; 0 = never). */
+  forget?: number;
 };
 export const DEFAULT_MAP_CAPTAIN: MapCaptainParams = { search: "bayes", detector: 1, size: 0.3, keepMap: false, sugar: false, edge: 1 };
 export function validateMapCaptain(raw: unknown): MapCaptainParams {
@@ -36,6 +40,7 @@ export function validateMapCaptain(raw: unknown): MapCaptainParams {
   return {
     search: p.search === "frontier" ? "frontier" : "bayes", detector: num(p.detector, 1, 6, 1), size: num(p.size, 0.05, 1, 0.3),
     keepMap: p.keepMap === true, sugar: p.sugar === true, edge: num(p.edge, 0.2, 1, 1), ...(p.cell !== undefined ? { cell: p.cell >= 12 ? 16 : 8 } : {}),
+    ...(p.flagMemory !== undefined ? { flagMemory: num(p.flagMemory, 30, 20000, 600) } : {}), ...(p.forget !== undefined ? { forget: num(p.forget, 0, 0.05, 0.0008) } : {}),
   };
 }
 
@@ -63,6 +68,10 @@ export class MapCaptain {
   /** Where flags were found in earlier trials, in the dock's frame. */
   readonly spots: { x: number; y: number }[] = [];
   private pending = new Set<number>();
+  /** A commander's order, "the flag lies that way": the average of the recent bearings (as a vector, so noise and a jammed compass cancel), and where the order was given. */
+  private hintX = 0; private hintY = 0; private hintKey = -1; private hintOrigin = { x: 0, y: 0 }; private lastX = 0; private lastY = 0;
+  /** Strength of the prior: cells straight along the bearing count this many times more (times the bearing's confidence). */
+  hintWeight = 4;
   /** Times the whole floor had been looked at without a flag and the search began again. */
   passes = 0;
   /** The last waypoint handed to the driver, and the goal it leads to, in px (for drawing). */
@@ -78,8 +87,29 @@ export class MapCaptain {
   reset(): void {
     if (!this.params.keepMap) this.occ.fill(0);
     this.searched.fill(0); this.bel.fill(1); this.hasField = false; this.planAt = -99; this.t = 0;
-    this.goal = null; this.flag = null; this.passes = 0; this.waypoint = null;
+    this.goal = null; this.flag = null; this.passes = 0; this.waypoint = null; this.hintX = 0; this.hintY = 0; this.hintKey = -1;
     this.pending = new Set(this.params.sugar ? this.spots.map((p) => this.cell(p.x, p.y)).filter((c) => c >= 0) : []);
+  }
+
+  /**
+   * "The flag lies that way": a bearing in the map's frame (radians) as the car believes it this tick, or null. A new `key` is a new
+   * order, counted from where the car stands. Searching favours cells along the bearing from there; the more the recent bearings
+   * disagree, the less it counts (a jammed compass gives bearings that cancel out).
+   */
+  hint(bearing: number | null, key: number): void {
+    if (key !== this.hintKey) { this.hintKey = key; this.hintX = 0; this.hintY = 0; this.hintOrigin = { x: this.lastX, y: this.lastY }; }
+    if (bearing === null) return;
+    const keep = 0.97;
+    this.hintX = keep * this.hintX + (1 - keep) * Math.cos(bearing); this.hintY = keep * this.hintY + (1 - keep) * Math.sin(bearing);
+  }
+  /** How much more a cell is worth for lying along the hinted bearing from the order's origin (1 = no opinion). */
+  private prior(c: number): number {
+    const conf = Math.min(1, Math.hypot(this.hintX, this.hintY));
+    if (conf < 0.05) return 1;
+    const [x, y] = this.xy(c), dx = x - this.hintOrigin.x, dy = y - this.hintOrigin.y, length = Math.hypot(dx, dy);
+    if (length < 20) return 1;
+    const along = (dx * this.hintX + dy * this.hintY) / (length * Math.max(1e-6, Math.hypot(this.hintX, this.hintY)));
+    return 1 + this.hintWeight * conf * Math.max(0, along) ** 2;
   }
 
   /** The flag has been reached at (x, y). */
@@ -133,7 +163,7 @@ export class MapCaptain {
    */
   advise(x: number, y: number, heading: number, estimates: ArrayLike<number>, mission: ArrayLike<number>, stuck: boolean, out: number[]): boolean {
     const p = this.params, h = heading, N = this.n, step = Math.min(8, this.size);
-    this.t += 1;
+    this.t += 1; this.lastX = x; this.lastY = y;
     // What the camera shows: free space along each sector up to the estimate, an obstacle at its end; and what has been looked at.
     if (this.t % 3 === 0) {
       const reach0 = LOOK * p.detector;
@@ -149,7 +179,7 @@ export class MapCaptain {
           if (p.search === "bayes") this.bel[c] *= 1 - (r < 0.7 * reach0 ? 0.25 : 0.1);
         }
       }
-      if (p.search === "bayes") for (let c = 0; c < N * N; c += 1) this.bel[c] += (1 - this.bel[c]) * 0.0008;
+      if (p.search === "bayes") for (let c = 0; c < N * N; c += 1) this.bel[c] += (1 - this.bel[c]) * (p.forget ?? 0.0008);
     }
     if (stuck) { const c = this.cell(x + Math.cos(h) * 14, y + Math.sin(h) * 14); if (c >= 0) this.occ[c] = 3; }
     // Water just ahead is as good as a wall.
@@ -159,7 +189,7 @@ export class MapCaptain {
       const distance = 21 / Math.max(0.05, mission[1]), a = h + mission[0] * Math.PI;
       this.flag = { x: x + Math.cos(a) * distance, y: y + Math.sin(a) * distance, age: 0 };
       if (mission[1] > 0.35) { this.goal = null; return false; } // close: the driver sees it, let it drive straight in
-    } else if (this.flag) { this.flag.age += 1; if (this.flag.age > 600 || Math.hypot(this.flag.x - x, this.flag.y - y) < 20) this.flag = null; }
+    } else if (this.flag) { this.flag.age += 1; if (this.flag.age > (p.flagMemory ?? 600) || Math.hypot(this.flag.x - x, this.flag.y - y) < 20) this.flag = null; }
     const here = this.cell(x, y);
     if (here < 0) return false;
     if (!this.hasField || this.t - this.planAt > 9 || (this.goal !== null && this.searched[this.goal] && !this.flag && p.search === "frontier")) this.plan(here);
@@ -213,7 +243,7 @@ export class MapCaptain {
     const { count } = this.walk(here, this.dist, false), I = this.integral, N = this.n, W = N + 1, R = Math.round(64 / this.size), near = Math.ceil(40 / this.size);
     for (let yy = 0; yy < N; yy += 1) { let row = 0; for (let xx = 0; xx < N; xx += 1) { const c = yy * N + xx; row += this.blocked(c) ? 0 : this.bel[c]; I[(yy + 1) * W + xx + 1] = I[yy * W + xx + 1] + row; } }
     const box = (c: number): number => { const cx = c % N, cy = Math.floor(c / N), x0 = Math.max(0, cx - R), y0 = Math.max(0, cy - R), x1 = Math.min(N, cx + R + 1), y1 = Math.min(N, cy + R + 1); return I[y1 * W + x1] - I[y0 * W + x1] - I[y1 * W + x0] + I[y0 * W + x0]; };
-    const score = (c: number): number => box(c) / (this.dist[c] * this.size + 80);
+    const score = (c: number): number => (box(c) * this.prior(c)) / (this.dist[c] * this.size + 80);
     let best = -1, bestScore = 0;
     for (let i = 0; i < count; i += 1) { const c = this.queue[i]; if (this.dist[c] < near) continue; const s = score(c); if (s > bestScore) { bestScore = s; best = c; } }
     if (this.goal !== null && this.dist[this.goal] >= near && score(this.goal) * 1.3 >= bestScore) return this.goal;

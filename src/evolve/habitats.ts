@@ -5,17 +5,19 @@
 // slabs, tarmac, light-brown parquet and dark-grey tile. The area is 7 m x 7 m (632 px), the same footprint as
 // the Three.js habitat's floor, so a scene made here can be shown there unchanged.
 import { mulberry32, type Random } from "../vision/rng";
-import type { Obstacle, WorldDef, Zone, Patch } from "../vision/world/world";
+import { KART_RADIUS, type Obstacle, type WorldDef, type Zone, type Patch } from "../vision/world/world";
+import { SolidIndex } from "./solid-index";
 import type { PropPart } from "../vision/world/objects";
 import { COLORS, PROP_MAKERS, placeProp, type PropName } from "./props";
 import { CM_PER_PIXEL } from "../vision/robot";
 
 export const HABITAT_HALF = 316;
-export type HabitatKind = "lawn" | "street" | "apartment";
+export type HabitatKind = "lawn" | "street" | "apartment" | "forest";
 export const HABITATS: { kind: HabitatKind; title: string; floors: string }[] = [
   { kind: "lawn", title: "Lawn and garden", floors: "grass, mud, sand, a paved path, a pond" },
   { kind: "street", title: "Pavement beside a road", floors: "paving slabs, tarmac, a grass verge, tree grates" },
   { kind: "apartment", title: "Apartment", floors: "light-brown parquet, dark-grey tile, a rug" },
+  { kind: "forest", title: "Forest", floors: "leaf litter, mud, puddles; dark trunks, fallen branches and things that walk" },
 ];
 
 const px = (cm: number): number => cm / CM_PER_PIXEL;
@@ -286,7 +288,63 @@ export function generateApartment(seed: number, difficulty = 0.5): WorldDef {
   return { seed, half, obstacles: L.obstacles, patches: [], zones, base: "parquet", boundary: "wall", name: "Apartment" };
 }
 
+/**
+ * Woodland: trunks close together, undergrowth, stumps, logs and fallen branches on soft ground with mud and puddles, and a few
+ * things that move by themselves (people, a dog), which the laser must not mistake for its own movement.
+ */
+export function generateForest(seed: number, difficulty = 0.5): WorldDef {
+  const random = mulberry32(seed * 6151 + 29), d = clamp01(difficulty), half = HABITAT_HALF, L = new Layout(half, random);
+  startKeepOut(L, random);
+  const whole: Room = { x0: -half + 20, y0: -half + 20, x1: half - 20, y1: half - 20 };
+  const patches: Patch[] = [];
+  const circle = (kind: Patch["kind"], r0: number, r1: number): void => {
+    for (let t = 0; t < 40; t += 1) {
+      const radius = between(random, r0, r1), x = between(random, -half + radius, half - radius), y = between(random, -half + radius, half - radius);
+      if (Math.hypot(x, y) < radius + 56) continue;
+      if (patches.some((p) => Math.hypot(p.x - x, p.y - y) < p.radius + radius + 14)) continue;
+      patches.push({ x, y, radius, kind }); return;
+    }
+  };
+  for (let k = 0; k < Math.round(2 + d * 3); k += 1) circle("mud", 20, 46);
+  circle("sand", 30, 56);
+  if (random() < 0.3 + d * 0.4) circle("water", 22, 36);
+  L.scatter("tree", Math.round(7 + d * 13), whole, 18);
+  L.scatter("bush", Math.round(3 + d * 8), whole, 14);
+  L.scatter("stump", Math.round(1 + d * 4), whole, 12);
+  L.scatter("log", Math.round(1 + d * 3), whole, 12);
+  L.scatter("rock", Math.round(2 + d * 6), whole, 10);
+  L.scatter("fallenBranch", Math.round(5 + d * 12), whole, 8);
+  const world: WorldDef = { seed, half, obstacles: L.obstacles, patches, zones: [], base: "grass", boundary: "fence", name: "Forest" };
+  // Walkers pace a straight stretch that is clear of everything standing.
+  const index = new SolidIndex(world, mulberry32(1)), walkers: Obstacle[] = [], wanted = Math.round(1 + d * 3);
+  for (let attempt = 0; attempt < 200 && walkers.length < wanted; attempt += 1) {
+    const x0 = between(random, whole.x0, whole.x1), y0 = between(random, whole.y0, whole.y1), a = random() * Math.PI * 2, length = between(random, 70, 180);
+    const x1 = x0 + Math.cos(a) * length, y1 = y0 + Math.sin(a) * length, radius = between(random, 5, 9);
+    let clear = Math.hypot(x0, y0) > 80;
+    for (let k = 0; k <= 12 && clear; k += 1) clear = index.free(x0 + ((x1 - x0) * k) / 12, y0 + ((y1 - y0) * k) / 12, radius + 2);
+    if (!clear) continue;
+    const s = random() * 2, along = s < 1 ? s : 2 - s;
+    walkers.push({ kind: "block", x: x0 + (x1 - x0) * along, y: y0 + (y1 - y0) * along, radius, height: between(random, 30, 60), tone: random(), label: "walker", walk: { x0, y0, x1, y1, speed: between(random, 18, 55), rest: between(random, 0, 4), s, waiting: 0 } });
+  }
+  return { ...world, obstacles: [...world.obstacles, ...walkers] };
+}
+
+/** One tick of everything that walks. A walker does not step onto the robot: it stands until the way is free. */
+export function stepWalkers(walkers: readonly Obstacle[], robotX: number, robotY: number): void {
+  for (const o of walkers) {
+    const w = o.walk!;
+    if (w.waiting > 0) { w.waiting -= 1; continue; }
+    const length = Math.max(1, Math.hypot(w.x1 - w.x0, w.y1 - w.y0)), s = (w.s + w.speed / 30 / length) % 2, along = s < 1 ? s : 2 - s;
+    const x = w.x0 + (w.x1 - w.x0) * along, y = w.y0 + (w.y1 - w.y0) * along, gap = o.radius + KART_RADIUS + 3;
+    if (Math.hypot(x - robotX, y - robotY) < gap && Math.hypot(x - robotX, y - robotY) < Math.hypot(o.x - robotX, o.y - robotY)) continue;
+    // At an end of the stretch it stands a while before turning back.
+    if (Math.floor(w.s) !== Math.floor(s)) w.waiting = Math.round(w.rest * 30);
+    w.s = s; o.x = x; o.y = y;
+  }
+}
+
 export function generateHabitat(kind: HabitatKind, seed: number, difficulty = 0.5): WorldDef {
+  if (kind === "forest") return generateForest(seed, difficulty);
   return kind === "lawn" ? generateLawn(seed, difficulty) : kind === "street" ? generateStreet(seed, difficulty) : generateApartment(seed, difficulty);
 }
 

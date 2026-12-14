@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Action, SpikingNetwork } from "../core";
-import { EvolvePilot, PILOT_KITS, pilotMemory, type PilotInput } from "./evolve-pilot";
+import { EvolvePilot, kartToSkidSteer, PILOT_KITS, pilotMemory, type PilotInput } from "./evolve-pilot";
+import { DEFAULT_ADAPTER, motorRequests } from "./controls";
 import { ESP_WIRING, DEFAULT_ROBOT, wiringIssues } from "./model";
 import { wiringConnections } from "./wiring-diagram";
 
@@ -72,6 +73,17 @@ describe("the Evolve pilot in the 3D habitat", () => {
     expect(last.action.reverse ?? 0).toBe(0);
   });
 
+  it("gives the laser robot its body layer: a laser echo reaches the brain's centre view and the dead zone is lifted", () => {
+    expect(pilotMemory("sensors", "none").body?.adapt).toBe(true);
+    expect(pilotMemory("lean", "none").body).toBeUndefined();
+    const p = new EvolvePilot("sensors", "none");
+    let step = p.step(forward(), input({ laser: 20 }));
+    expect(step.action.throttle).toBe(0); // standing at the dock to zero the gyro
+    for (let t = 0; t < 30; t += 1) step = p.step(forward(), input({ laser: 20 }));
+    expect(step.sensors[2 + 4]).toBeGreaterThan(0.8);
+    expect(step.action.throttle).toBeCloseTo(0.14 + 0.86 * 0.5);
+  });
+
   it("lets the map captain name a waypoint in world metres", () => {
     const p = new EvolvePilot("lean", "map");
     let last = p.step(forward(), input());
@@ -92,5 +104,18 @@ describe("the bumper switch in the wiring", () => {
     expect(net.pin).toBe(33);
     expect(net.state).toBe("note");
     expect(wiringConnections(ESP_WIRING, DEFAULT_ROBOT).find((n) => n.id === "bumper")!.state).toBe("off");
+  });
+});
+
+describe("the car in the 3D habitat", () => {
+  it("has the car's front end, and a spin turns the two sides against each other", () => {
+    const memory = pilotMemory("car", "map");
+    expect(memory.unstick).toBe("pivot");
+    expect(memory.body).toMatchObject({ adapt: true, car: true });
+    const spin = motorRequests(kartToSkidSteer({ steer: 0, throttle: 0, brake: 0, reverse: 0, pivot: 0.5 }), DEFAULT_ADAPTER);
+    expect(spin.left).toBeGreaterThan(0);
+    expect(spin.right).toBeCloseTo(-spin.left);
+    const straight = motorRequests({ steer: 0, throttle: 0.5, brake: 0, reverse: 0 }, DEFAULT_ADAPTER);
+    expect(straight.right).toBeCloseTo(straight.left);
   });
 });

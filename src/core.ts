@@ -1,7 +1,7 @@
 import { impactSeverity } from "./impact";
 
 export type Vec = { x: number; y: number };
-export type Action = { steer: number; throttle: number; brake: number; reverse?: number };
+export type Action = { steer: number; throttle: number; brake: number; reverse?: number; /** Spin on the spot (positive: to the right); only a car with its own chassis model can. */ pivot?: number };
 export type Sensors = number[];
 export type TrackId = "grand-loop" | "switchback" | "zigzag" | "hairpin" | "oval-sprint" | "sharp-turn" | "deep-hairpin" | "chicane" | "corkscrew" | "mountain-pass" | "tight-corners" | "grand-prix" | "castle-run" | "needle-eye" | "rainbow-rally";
 export type TrackRef = TrackDefinition | TrackId;
@@ -416,7 +416,7 @@ export type BrainSnapshot = {
 export class SpikingNetwork {
   /** 17 for the original sensor vector; 19 when a sonar's two extra inputs are appended (see FlyKart Vision). */
   readonly inputCount: number;
-  /** 48 for every brain the racer, Vision and the 3D habitat know; FlyKart Evolve may grow it (8 to 512). */
+  /** 48 for every brain the racer, Vision and the 3D habitat know; FlyKart Evolve may grow it (8 to 4096; the car size study goes past the old 512). */
   readonly hiddenCount: number;
   // Typed arrays: same doubles, same arithmetic, but flat memory the JIT can keep in registers.
   private readonly inputWeights: Float64Array;
@@ -560,7 +560,7 @@ export class SpikingNetwork {
     const arrays = [snapshot.inputWeights, snapshot.recurrentWeights, snapshot.outputWeights, snapshot.bias];
     const legacyInputCount = 9;
     const supportedInputCount = snapshot.version === 1 ? legacyInputCount : snapshot.inputCount === 19 ? 19 : 17;
-    if (![1, 2].includes(snapshot.version) || snapshot.inputCount !== supportedInputCount || !Number.isInteger(snapshot.hiddenCount) || snapshot.hiddenCount < 8 || snapshot.hiddenCount > 512 || (snapshot.version === 1 && snapshot.hiddenCount !== 48) || arrays.some((value) => !Array.isArray(value) || value.some((item) => !Number.isFinite(item)))) throw new Error("checkpoint format does not match this FlyKart build");
+    if (![1, 2].includes(snapshot.version) || snapshot.inputCount !== supportedInputCount || !Number.isInteger(snapshot.hiddenCount) || snapshot.hiddenCount < 8 || snapshot.hiddenCount > 4096 || (snapshot.version === 1 && snapshot.hiddenCount !== 48) || arrays.some((value) => !Array.isArray(value) || value.some((item) => !Number.isFinite(item)))) throw new Error("checkpoint format does not match this FlyKart build");
     const legacyOutputLength = snapshot.hiddenCount * 3;
     const currentOutputLength = snapshot.hiddenCount * 4;
     if (snapshot.inputWeights.length !== snapshot.inputCount * snapshot.hiddenCount || snapshot.recurrentWeights.length !== snapshot.hiddenCount ** 2 || (snapshot.outputWeights.length !== legacyOutputLength && snapshot.outputWeights.length !== currentOutputLength) || snapshot.bias.length !== snapshot.hiddenCount) throw new Error("checkpoint dimensions are invalid");

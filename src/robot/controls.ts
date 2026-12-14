@@ -37,11 +37,13 @@ export function validateAdapter(raw: unknown): MotorAdapter {
   return { steering: r.steering, turnGain: r.turnGain, maxPWM: r.maxPWM, leftSource: r.leftSource, rightSource: r.rightSource, invertLeft: r.invertLeft, invertRight: r.invertRight };
 }
 export function motorRequests(action: Action, adapter: MotorAdapter): { left: number; right: number; legs: Record<MotorAdapter["leftSource"], number> } {
+  const pivot = clamp(action.pivot ?? 0, -1, 1);
   const drive = clamp(action.throttle - (action.reverse ?? 0), -1, 1) * (1 - clamp(action.brake, 0, 1));
   // Arc mode preserves the brain's forward/reverse decision. Neutral drive
   // cannot be turned into an unintended spin by steering alone.
   const turn = action.steer * adapter.turnGain * (adapter.steering === "arc" ? Math.abs(drive) : 1);
-  const left = clamp(drive + turn, -1, 1) * adapter.maxPWM, right = clamp(drive - turn, -1, 1) * adapter.maxPWM;
+  // A spin on the spot (the car's way out of a jam, and docking) overrides drive and steering.
+  const left = (pivot || clamp(drive + turn, -1, 1)) * adapter.maxPWM, right = (pivot ? -pivot : clamp(drive - turn, -1, 1)) * adapter.maxPWM;
   const legs = { L1: left, L2: left, L3: left, R1: right, R2: right, R3: right };
   return { left: legs[adapter.leftSource] * (adapter.invertLeft ? -1 : 1), right: legs[adapter.rightSource] * (adapter.invertRight ? -1 : 1), legs };
 }
