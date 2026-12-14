@@ -25,6 +25,10 @@ const args = process.argv.slice(2), flag = (k: string): string | undefined => ar
 const workers = Number(flag("workers") ?? 4), perRound = Number(flag("drives") ?? 36), rounds = Number(flag("rounds") ?? 3), quick = args.includes("--quick"), validate = args.includes("--validate");
 // --lambdas=1e-2 forces the readout regularisation (relative to the trace); by default the best of five on held-out moments of the teacher's wheel is used.
 const LAMBDAS = (flag("lambdas") ?? "1e-5,1e-4,1e-3,1e-2,1e-1").split(",").map(Number);
+// --recur=2 doubles the strength of the few connections among the random neurons, --links=12 gives each neuron twelve of them (the default is 0.12 x 6): more of the recent past carried inside the net.
+const RECUR = Number(flag("recur") ?? 1), LINKS = Number(flag("links") ?? 6);
+// --success=0.2: drives that found no flag count only 0.2 as much when the readout is fitted, drives that found them all count fully (filtered cloning: learn from the good drives; 1 = no weighting, the default).
+const SUCCESS = Number(flag("success") ?? 1);
 const teacherArg = flag("teacher") ?? "room", tag = flag("tag") ?? (teacherArg === "room" ? "room" : "stack");
 const sizes = (flag("sizes") ?? "48,96,192,384,768,1536").split(",").map(Number);
 mkdirSync("runs/car/scale", { recursive: true });
@@ -65,7 +69,7 @@ function reservoir(N: number, seed: number, samples: number[][]): BrainSnapshot 
     let dot = 0;
     for (const i of claws) { const w = gauss(); inputWeights[n * SENSES + i] = w; dot += w * at[i]; }
     bias[n] = 0.27 + 0.25 * gauss() - dot;
-    for (let k = 0; k < Math.min(6, N - 3); k += 1) { const j = 2 + Math.floor(random() * (N - 2)); if (j !== n) recurrentWeights[n * N + j] = 0.12 * gauss(); }
+    for (let k = 0; k < Math.min(LINKS, N - 3); k += 1) { const j = 2 + Math.floor(random() * (N - 2)); if (j !== n) recurrentWeights[n * N + j] = 0.12 * RECUR * gauss(); }
   }
   return { ...template, hiddenCount: N, inputWeights, recurrentWeights, outputWeights: new Array(4 * N).fill(0), bias } as BrainSnapshot;
 }
@@ -74,14 +78,14 @@ function reservoir(N: number, seed: number, samples: number[][]): BrainSnapshot 
 type Sums = { n: number; A: Float64Array; B: Float64Array; Srr: number[]; flags: number; drives: number; rate: number };
 const empty = (N: number): Sums => ({ n: 0, A: new Float64Array(N * N), B: new Float64Array(4 * N), Srr: [0, 0, 0, 0], flags: 0, drives: 0, rate: 0 });
 function add(into: Sums, r: Extract<StudentReply, { mode: "stats" }>): void {
-  into.n += r.n; for (let i = 0; i < into.A.length; i += 1) into.A[i] += r.A[i];
-  for (let i = 0; i < into.B.length; i += 1) into.B[i] += r.B[i];
-  for (let o = 0; o < 4; o += 1) into.Srr[o] += r.Srr[o];
+  const f = SUCCESS < 1 ? SUCCESS + (1 - SUCCESS) * Math.min(1, r.flags) : 1;
+  into.n += r.n * f; for (let i = 0; i < into.A.length; i += 1) into.A[i] += f * r.A[i];
+  for (let i = 0; i < into.B.length; i += 1) into.B[i] += f * r.B[i];
+  for (let o = 0; o < 4; o += 1) into.Srr[o] += f * r.Srr[o];
   into.flags += r.flags; into.drives += 1; into.rate += r.rate;
 }
-/** Solves (A + lambda I) w = b by Cholesky, in place on a copy. */
-function solve(A: Float64Array, N: number, lambda: number, b: Float64Array): Float64Array | null {
-  const L = Float64Array.from(A);
+/** Solves (A + lambda I) w = b for each right-hand side (rows of bs, length N each) by one Cholesky factorisation, done in place on L (a copy of A unless it is already one). */
+function solveAll(L: Float64Array, N: number, lambda: number, bs: Float64Array[]): Float64Array[] | null {
   for (let i = 0; i < N; i += 1) L[i * N + i] += lambda;
   for (let j = 0; j < N; j += 1) {
     let d = L[j * N + j];
@@ -94,11 +98,13 @@ function solve(A: Float64Array, N: number, lambda: number, b: Float64Array): Flo
       L[i * N + j] = s / diag;
     }
   }
-  const y = new Float64Array(N);
-  for (let i = 0; i < N; i += 1) { let s = b[i]; for (let k = 0; k < i; k += 1) s -= L[i * N + k] * y[k]; y[i] = s / L[i * N + i]; }
-  const w = new Float64Array(N);
-  for (let i = N - 1; i >= 0; i -= 1) { let s = y[i]; for (let k = i + 1; k < N; k += 1) s -= L[k * N + i] * w[k]; w[i] = s / L[i * N + i]; }
-  return w;
+  return bs.map((b) => {
+    const y = new Float64Array(N);
+    for (let i = 0; i < N; i += 1) { let s = b[i]; for (let k = 0; k < i; k += 1) s -= L[i * N + k] * y[k]; y[i] = s / L[i * N + i]; }
+    const w = new Float64Array(N);
+    for (let i = N - 1; i >= 0; i -= 1) { let s = y[i]; for (let k = i + 1; k < N; k += 1) s -= L[k * N + i] * w[k]; w[i] = s / L[i * N + i]; }
+    return w;
+  });
 }
 const trace = (A: Float64Array, N: number): number => { let t = 0; for (let i = 0; i < N; i += 1) t += A[i * N + i]; return t / N; };
 /** Mean squared error of readout weights on some sums, over the four outputs. */
@@ -112,23 +118,23 @@ function error(w: Float64Array[], s: Sums, N: number): number {
   return total / 4;
 }
 function fit(train: Sums, valid: Sums, N: number): { w: Float64Array[]; lambda: number; mse: number; r2: number } {
-  const scale = trace(train.A, N);
-  let best: { w: Float64Array[]; lambda: number; mse: number } | null = null;
+  const scale = trace(train.A, N), rhs = (sums: Sums): Float64Array[] => [0, 1, 2, 3].map((o) => sums.B.subarray(o * N, (o + 1) * N));
+  let best: { lambda: number; mse: number } | null = null;
   for (const rel of LAMBDAS) {
-    const w: Float64Array[] = [];
-    for (let o = 0; o < 4; o += 1) { const x = solve(train.A, N, rel * scale, train.B.subarray(o * N, (o + 1) * N)); if (!x) break; w.push(x); }
-    if (w.length < 4) continue;
+    const w = solveAll(Float64Array.from(train.A), N, rel * scale, rhs(train));
+    if (!w) continue;
     const mse = error(w, valid, N);
-    if (!best || mse < best.mse) best = { w, lambda: rel, mse };
+    if (!best || mse < best.mse) best = { lambda: rel, mse };
   }
   if (!best) throw new Error("could not fit a readout");
-  // The chosen amount of regularisation, now on everything.
-  const all = empty(N); all.n = train.n + valid.n; all.Srr = train.Srr.map((v, o) => v + valid.Srr[o]);
-  for (let i = 0; i < all.A.length; i += 1) all.A[i] = train.A[i] + valid.A[i];
-  for (let i = 0; i < all.B.length; i += 1) all.B[i] = train.B[i] + valid.B[i];
-  const w: Float64Array[] = [];
-  for (let o = 0; o < 4; o += 1) w.push(solve(all.A, N, best.lambda * trace(all.A, N), all.B.subarray(o * N, (o + 1) * N))!);
-  const variance = all.Srr.reduce((a, v) => a + v, 0) / 4 / Math.max(1, all.n);
+  // The chosen amount of regularisation, now on everything (one big copy: train + valid, factorised in place).
+  const L = new Float64Array(train.A.length);
+  for (let i = 0; i < L.length; i += 1) L[i] = train.A[i] + valid.A[i];
+  const B = new Float64Array(train.B.length); for (let i = 0; i < B.length; i += 1) B[i] = train.B[i] + valid.B[i];
+  const Srr = train.Srr.map((v, o) => v + valid.Srr[o]), n = train.n + valid.n;
+  const w = solveAll(L, N, best.lambda * trace(L, N), [0, 1, 2, 3].map((o) => B.subarray(o * N, (o + 1) * N)));
+  if (!w) throw new Error("could not fit a readout on all the moments");
+  const variance = Srr.reduce((a, v) => a + v, 0) / 4 / Math.max(1, n);
   return { w, lambda: best.lambda, mse: best.mse, r2: 1 - best.mse / Math.max(1e-9, variance) };
 }
 const withReadout = (base: BrainSnapshot, w: Float64Array[], gain: number[] = [1, 1, 1, 1]): BrainSnapshot =>
@@ -174,6 +180,7 @@ async function study(N: number, attempt = 0): Promise<void> {
   const gain = [0, 1, 2, 3].map((o) => { const num = calib.reduce((a, c) => a + c.urr[o], 0), den = calib.reduce((a, c) => a + c.uu[o], 0); return o === 3 ? 1 : Math.max(0.5, Math.min(3, den > 1e-9 ? num / den : 1)); });
   brain = withReadout(base, lastFit!.w, gain);
   const rate = (train.rate + valid.rate) / Math.max(1, train.drives + valid.drives);
+  train = empty(1); valid = empty(1); // the N x N sums are by far the biggest thing in memory; the exam does not need them
   writeFileSync(`runs/car/scale/${tag}-${N}.json`, brainFile(brain, { fitness: 0, generation: 0, label: `${N} random neurons reading out the ${tag} teacher`, run: `car-scale-${tag}` }));
   log(`   ${clock()} learned in ${((Date.now() - t0) / 60000).toFixed(1)} min; output gains ${gain.map((g) => g.toFixed(2)).join(" ")}`);
   if (validate) {
