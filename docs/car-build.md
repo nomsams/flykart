@@ -336,6 +336,38 @@ The options were picked after seeing round one, so they were re-run on drives no
 * A shield on top of it cuts the knocks further (1.1 a drive, below the room brain) but costs about 3 flag points (inside the intervals, but consistent in sign). Which of the two matters more is a choice for the real car; the shield alone did not help on bad days.
 * It needs the accelerometer to feel the knock (the BMI160 on hand could do it; the simulator's knock detector is assumed ideal). How a real knock reads on the car's sensor has not been measured, so this is a simulator result.
 
+### How good must the knock detector be? (`scripts/car-knock.ts`, `car-knock2.ts`; `runs/car/knock.txt`, `knock2.txt`)
+
+The back-off result assumes the accelerometer reports 85 % of real collisions and gives false alarms only on rough ground (0.002 x roughness a tick). Reports on bump detection with accelerometers say that spikes can be hard to tell from sensor noise, that motor and chassis vibration is the main false-alarm source, and that checking against the commanded motion helps ([Pybricks discussion on detecting collisions](https://github.com/orgs/pybricks/discussions/244), [collision detection for a mobile robot with logistic regression](https://stubber.math-inf.uni-greifswald.de/~ebner/resources/uniG/collisionDetectionICINCO.pdf), [intelligent detection of bumps in a mobile robot](https://www.researchgate.net/publication/221258018_Intelligent_Detection_of_Bumps_in_a_Mobile_Robot)). So the detector was made worse (240 usual and 140 bad-day fresh drives, seeds 12 000 000 and up; stack + back off after a knock; differences against the stack without any knock reaction):
+
+| Detector | usual: flags | usual: knocks | bad days: flags | bad days: knocks | stuck seconds (usual / bad) |
+|---|---|---|---|---|---|
+| no reaction to knocks (the stack) | 76 % | 3.2 | 53 % | 4.0 | 2.9 / 8.1 |
+| as modelled (85 % caught) | 75 % (-1.5 ±3.2) | 2.1 | 53 % (0.0 ±3.6) | 2.3 | 3.3 / 8.3 |
+| catches 50 % | 77 % (+0.6 ±3.0) | 2.0 | 51 % (-1.8 ±3.2) | 2.9 | 3.3 / 8.2 |
+| catches 25 % | 76 % (-0.4 ±2.8) | 2.6 | 51 % (-1.4 ±3.7) | 3.3 | 3.3 / 8.1 |
+| 85 %, a false alarm every 3 s | 72 % (-4.6 ±4.1) | 1.5 | 41 % (-12.1 ±5.9) | 1.8 | 7.2 / 14.6 |
+| 85 %, a false alarm every second | 61 % (-15.4 ±4.4) | 1.2 | 33 % (-20.4 ±6.0) | 1.2 | 11.2 / 19.8 |
+
+* **A weak detector is fine; a jumpy one is not.** A detector that catches only a quarter of real knocks still cuts knocks (2.6 against 3.2) at the same flags. False alarms cost flags directly: one every 3 s gives up the stack's whole advantage over the room brain on bad days, one every second puts the car below the room brain (61 % against 70 %), because each false alarm is a 0.4 s reverse.
+* **A gate recovers part of it** (`knockGate` in `memory`: a knock counts only if the front looks at least that blocked and the car is driving; 200 usual and 120 bad-day fresh drives, seeds 13 000 000 and up). With a false alarm every 3 s: ungated 71 % (usual) and 45 % (bad), gate 0.6 70 % and 47 %, **gate 0.8 72 % and 48 %**, stuck seconds 6.8 down to 4.4 on usual days. With a false alarm every second: gate 0.6 63 % and 34 %, gate 0.8 67 % and 37 % (ungated 61 % and 33 %). The gate with a clean detector costs nothing (73 % and 54 % at 0.6). So the gate removes some false alarms and not all: it is worth having and does not replace a quiet sensor.
+* **What the real car needs:** the BMI160 mounted away from the drive motors, a threshold set from a log taken while driving freely (the false-alarm rate is the number to measure; below about one every 10 s the simulator says back-off pays), and the gate on. Not measured on hardware.
+
+### Do the brains survive 8-bit weights? (`scripts/car-quant.ts`, `runs/car/quant.txt`)
+
+The memory figures in this document assume the weights are stored in 8 bits (a 384-neuron brain is 157 KB that way). Each weight array was rounded to a symmetric grid with its own scale (one per output for the output weights) and the brains were run on 200 usual and 120 bad-day fresh drives (seeds 14 000 000 and up), against the same brain in floating point. The neuron arithmetic (threshold, leak, sums) stayed in floating point, so this tests the stored weights only.
+
+| | usual: flags | bad days: flags |
+|---|---|---|
+| room brain, floats | 69 % | 45 % |
+| 8 / 6 / 4-bit weights | 69 / 70 / 68 % | 43 / 45 / 46 % |
+| 48-neuron copy, floats | 73 % | 60 % |
+| 8 / 6 / 4-bit weights | 73 / 71 / 70 % | 58 / 55 / 54 % |
+| 384-neuron copy, floats | 76 % | 56 % |
+| 8 / 6 / 4-bit weights | 75 / 73 / 75 % | 56 / 55 / 56 % |
+
+Every difference from floats is inside its 95 % interval (about ±4 to 6 points); the 48-neuron copy at 4 bits on bad days (-6.3 ±6.0) is the largest and the one to watch. Knocks, stuck time and trapping did not change either. So 8-bit weights cost nothing measurable, and the 4-bit rows suggest the stored weights are not what limits accuracy. This does not cover fixed-point arithmetic inside the neuron (a 16-bit membrane, integer leak) or an ESP32 running it, which have not been built.
+
 Sources (all read as search results or abstracts, not in full):
 [Henderson et al., Deep RL that Matters](https://arxiv.org/pdf/1709.06560), [Colas et al., How Many Random Seeds?](https://arxiv.org/pdf/1806.08295), [Agarwal et al., statistical precipice](https://arxiv.org/pdf/2108.13264),
 [Goodhart's law in RL (ICLR 2024)](https://proceedings.iclr.cc/paper_files/paper/2024/file/6ad68a54eaa8f9bf6ac698b02ec05048-Paper-Conference.pdf), [defining reward hacking (NeurIPS 2022)](https://proceedings.neurips.cc/paper_files/paper/2022/file/3d719fee332caa23d5038b8a90e81796-Paper-Conference.pdf),

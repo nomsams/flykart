@@ -235,7 +235,7 @@ export function runEpisode(brain: SpikingNetwork, scenario: Scenario, reality: R
       const rate = Math.atan2(Math.sin(kart.heading - chipHeading), Math.cos(kart.heading - chipHeading)) * 30; chipHeading = kart.heading;
       const knocked = sim.status.collisions > chipCollisions; chipCollisions = sim.status.collisions;
       memory.sense({
-        gyro: gyroChip ? gyroChip.read(rate) : 0, impact: gyroChip !== null && ((knocked && random() < 0.85) || random() < 0.002 * (reality.rough ?? 0)),
+        gyro: gyroChip ? gyroChip.read(rate) : 0, impact: gyroChip !== null && ((knocked && random() < (reality.knockHit ?? 0.85)) || random() < (reality.knockFalse ?? 0.002 * (reality.rough ?? 0))),
         ...(ranger && tick % LASER.cycleTicks === 0 ? { laser: ranger.read(index, kart.x, kart.y, kart.heading) } : {}),
       });
     }

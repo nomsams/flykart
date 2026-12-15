@@ -38,6 +38,8 @@ export type Reality = {
   bumper?: boolean;
   /** A forward laser ranger and a gyro reporting its yaw rate (range-sensors.ts), with the daylight and the roughness of the ground they work in (0..1). */
   laser?: boolean; imu?: boolean; sun?: number; rough?: number;
+  /** The accelerometer as a knock detector: share of real collisions it reports (default 0.85) and false knocks a tick (default 0.002 x roughness). */
+  knockHit?: number; knockFalse?: number;
   /** The body changes in the middle of the trial (a tired motor, a twig in a wheel): from `tick` on, these values replace the plant's. */
   change?: { tick: number; plant: Partial<PlantSpec> };
 };

@@ -68,6 +68,8 @@ export type SenseMemoryOptions = {
   body?: BodyOptions | null;
   /** What to do when the accelerometer feels a knock: mark the map ahead, stand 0.3 s, or back off 0.4 s. Absent: nothing. */
   knock?: "map" | "stop" | "back";
+  /** Believe a knock only if the front looks at least this blocked (0..1, nine-sector clearance: closer is higher) while the robot is driving: a shake from the motors or the ground is not a collision. Absent: every knock counts. */
+  knockGate?: number;
   /** How to get out of a jam (unstick.ts) instead of reversing in a curve; "pivot" needs a robot that can spin on the spot. */
   unstick?: UnstickStyle;
   /**
@@ -226,7 +228,7 @@ export class SenseMemory {
       if (!speedMeasured) speed = this.adapter.speed;
     }
     // A knock, at most once a second: reacting to every contact was a cascade with the bumper switch.
-    if (o.knock && extra?.impact && this.ticks - this.lastKnock > 30) {
+    if (o.knock && extra?.impact && this.ticks - this.lastKnock > 30 && (o.knockGate === undefined || (Math.max(estimates[2], estimates[3], estimates[4], estimates[5], estimates[6]) >= o.knockGate && speed > 8))) {
       this.lastKnock = this.ticks;
       if (o.knock === "map") this.mapCaptain?.deadEnd(this.x, this.y, this.heading);
       else if (o.knock === "stop") this.knockStop = 9;

@@ -85,6 +85,8 @@ export type CaseSpec = {
   screen?: import("./screen").ScreenKind;
   /** The seed this case was drawn with (so a hard case can be drawn again). */
   key?: number;
+  /** How good the accelerometer is as a knock detector (reality.ts): the share of real knocks it reports and false knocks a tick. */
+  knockModel?: { hit?: number; falseRate?: number };
   /** Flaw ranges to draw the reality from, when they come from a measured robot. */
   realityRanges?: RealityRanges;
   /** What the robot carries (the run's setting; a stage may override it). Absent: as built. */
@@ -204,6 +206,8 @@ export function runCaseWith(brain: SpikingNetwork, spec: CaseSpec, watch?: { aft
     if (spread > 0) varyBody(reality, mulberry32(hash(spec.seed, 8)), spread);
     if (spec.change) changeBody(reality, mulberry32(hash(spec.seed, 16)));
     if (spec.camEvery) reality.camEvery = spec.camEvery;
+    if (spec.knockModel?.hit !== undefined) reality.knockHit = spec.knockModel.hit;
+    if (spec.knockModel?.falseRate !== undefined) reality.knockFalse = spec.knockModel.falseRate;
     if (reality.laser || reality.imu) {
       // Daylight shortens the laser's reach and rough ground shakes the gyro.
       const outdoors = mulberry32(hash(spec.seed, 12));
