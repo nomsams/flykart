@@ -11,7 +11,13 @@ import { Swarm } from "../src/evolve/swarm";
  *  - governor: throttle is cut by this much times the square of how close the nearest thing ahead is.
  */
 export type Extras = { lead?: number; inSmooth?: number; steerSmooth?: number; governor?: number };
-export type Trick = { trick: "mirror" | "swarm" | "thirds" | "zoom" | "centre" | "plain"; brains: BrainSnapshot[]; k?: number; extras?: Extras };
+/**
+ * One voice in a "mix": brain number `brain` of the trick's list, optionally seen in the mirror, counting `weight` (default 1).
+ * `when`: always; only when something is close ahead ("close"); only when the way is clear ("clear"). The change between the two
+ * is smooth: how close is read from the clearance ahead, 0 below `lo` and 1 above `hi`.
+ */
+export type Part = { brain: number; mirror?: boolean; weight?: number; when?: "always" | "close" | "clear" };
+export type Trick = { trick: "mirror" | "swarm" | "thirds" | "zoom" | "centre" | "plain" | "mix"; brains: BrainSnapshot[]; k?: number; extras?: Extras; plan?: Part[]; lo?: number; hi?: number };
 
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 type Driver = { inputCount: number; step(s: number[]): Action; reset(): void };
@@ -56,8 +62,26 @@ function withExtras(inner: Driver, extras: Extras | undefined): Driver {
 
 export function trickDriver(trick: Trick): Driver { return withExtras(rawTrickDriver(trick), trick.extras); }
 
-function rawTrickDriver({ trick, brains, k = 0.5 }: Trick): Driver {
+function rawTrickDriver({ trick, brains, k = 0.5, plan, lo = 0.3, hi = 0.7 }: Trick): Driver {
   if (trick === "swarm") return new Swarm(brains) as unknown as Driver;
+  if (trick === "mix") {
+    // Hybrids: voices that may be different brains, the mirror image of a brain, or the same brain twice; every voice is stepped every tick
+    // (so that its inner state keeps up) and the weights say whose answer counts.
+    const parts = plan ?? [], voices = parts.map((p) => SpikingNetwork.fromJSON(brains[p.brain]));
+    return {
+      inputCount: brains[0].inputCount,
+      reset: () => voices.forEach((n) => n.reset()),
+      step: (s) => {
+        const close = clamp((Math.max(s[5], s[6], s[7], s[17]) - lo) / Math.max(1e-6, hi - lo), 0, 1);
+        const actions = parts.map((p, i) => {
+          const a = voices[i].step(p.mirror ? mirrored(s) : s);
+          return p.mirror ? { ...a, steer: -a.steer } : a;
+        });
+        const weights = parts.map((p) => (p.weight ?? 1) * (p.when === "close" ? close : p.when === "clear" ? 1 - close : 1));
+        return blend(actions, weights.some((w) => w > 1e-9) ? weights : weights.map(() => 1));
+      },
+    };
+  }
   const copies = trick === "mirror" ? 2 : trick === "centre" || trick === "plain" ? 1 : 3;
   const nets = Array.from({ length: copies }, () => SpikingNetwork.fromJSON(brains[0]));
   const step = (s: number[]): Action => {

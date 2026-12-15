@@ -275,6 +275,67 @@ What we want is a real car that finds the flag reliably without hurting itself. 
 * The evolved brain does add something: the hand-written explorer in the same wrappers scores 6 points lower and knocks 9 times a drive. The stack still knocks more than the room brain on its own (+1.7 ±1.1), so the gain in flags does cost collisions.
 * First flag by 20 s is about the same for every car (52 to 59 %), so the stack's extra flags come late (by 100 s: 89 % against 86 %), not from a faster start.
 
+## Bigger brains up to 4096 neurons, success filtering, and hybrids (15 December)
+
+**Size, once more, with the penalty fixed (1e-2).** Copies of the stack on 36 drives x 3 rounds, exam on fresh drives, against the 73 % teacher: 384 neurons -0.7 ±2.9 (success-filtered, below), 1536 +0.6 ±3.0 (success-filtered), **1920 neurons (the fly's 40-fold expansion) 74 %, +0.8 ±3.0**, **4096 neurons 72 %, -0.5 ±3.2** (3.7 and 16.9 million multiply-adds a tick; 4096 took 75 minutes to learn against 2 for 48 neurons). On lawns and pavements nobody trained on (240 drives, room brain 76 %): 4096 neurons 80 % (+4.0 ±4.2), against 384 neurons +8.3 ±3.7, 768 +8.5 ±4.1, 1536 +5.0 ±4.0. Nothing grows with size from 48 to 4096; there is no exponential effect to find on this task. The copy equals its teacher at every size, and what limits the car is the teacher.
+
+**Success-filtered copies** (`car-scale.ts --success=0.2`: a drive that finds no flag counts one fifth as much when the readout is fitted; the one idea tried for beating the teacher): 384 neurons 72 %, -0.7 ±2.9; 1536 neurons 73 %, +0.6 ±3.0. No gain. Single run each, so a small effect could be hidden.
+
+**Hybrids of the stack and the room brain** (`scripts/car-hybrid.ts`, `runs/car/hybrid.txt`; 160 usual and 100 bad-day drives from seeds 9 000 000 and up, paired intervals; the `mix` driver in `car-controllers.ts` blends voices, optionally gated by how close something is ahead):
+
+| | usual: flags | usual: knocks | bad days: flags | bad days: knocks |
+|---|---|---|---|---|
+| room brain alone | 68 % | 1.6 | 48 % | 1.9 |
+| stack (twin + wrappers) | 77 % (+8.8 ±5.7) | 2.8 | 54 % (+6.0 ±7.4) | 2.5 |
+| room brain + wrappers, no twin | 72 % | 3.2 | 54 % | 3.7 |
+| room brain + twin, no wrappers | 66 % | 2.1 | 44 % | 1.5 |
+| 2/3 room brain, 1/3 twin, wrappers | 74 % | 3.4 | 56 % | 3.5 |
+| stack when clear, room brain alone near things, wrappers | 73 % | 3.8 | 53 % | 3.5 |
+| the same gate, no wrappers | 68 % | 1.6 | 43 % | 1.3 |
+| stack averaged with its 384-neuron copy | 75 % | 3.0 | 50 % | 4.0 |
+| copy when clear, room brain alone near things | 69 % | 3.2 | 55 % | 4.0 |
+
+* **The extra knocks come from the wrappers** (sense memory, map captain, stuck check): +1.6 and +1.9 knocks a drive. The twin adds about +0.5 and no flags. The flag gain also comes from the wrappers: without them the stack scores like the room brain.
+* **No hybrid beat the stack on flags**; all those with wrappers sit within ±6 points of it and knock as much or more. Handing control to the room brain near things did not remove the knocks, because the wrappers keep steering the car toward places where knocks happen. The gate without wrappers is just the room brain.
+* So the choice is a trade between 5 to 9 points more flags (best case) and about 1.5 more knocks a drive, not something a mix escapes. Gate thresholds (0.3 to 0.7 clearance) were not tuned, and mixing in the hand-written explorer was not tested.
+
+### Which wrapper does what, and cutting the knocks (15 December, `scripts/car-wrappers.ts` and `car-wrappers2.ts`)
+
+The hybrids showed that the wrappers carry both the flag gain and the extra knocks, so they were taken apart on fresh drives (first round 160 usual and 100 bad-day drives, seeds 10 000 000 and up; `runs/car/wrappers.txt`). Differences are paired against the stack on the same drives.
+
+| Stack with a change | usual: flags | usual: knocks | bad days: flags | bad days: knocks |
+|---|---|---|---|---|
+| room brain alone | 72 % | 1.8 | 41 % | 2.6 |
+| the stack | 78 % | 3.6 | 51 % | 4.0 |
+| without the map captain | 74 % (-3.8 ±6.1) | 3.1 | 50 % | 3.1 |
+| **without the stuck check** | 84 % (+5.9 ±5.5) | **19.2** | 61 % (+10.5 ±7.7) | **26.2** (trapped 8 to 14 %) |
+| knock: stand still 0.3 s | 79 % | 4.6 | 52 % | 3.5 |
+| knock: back off 0.4 s | 78 % (-0.3 ±4.1) | 2.3 (-1.3 ±0.9) | 50 % | 2.9 |
+| knock: mark the map ahead | 78 % | 3.7 | 52 % | 4.1 |
+| relaxed shield (throttle cut 0.3 x closeness squared) | 78 % | 3.1 | 56 % (+5.0 ±6.0) | 3.8 |
+| strict shield (0.7) | 75 % | 2.0 (-1.6 ±1.3) | 53 % | 6.7 (+2.7 ±3.4) |
+| escape state machine | 74 % | 5.5 | 56 % | 6.9 |
+
+* The stuck check is what keeps knocks and trapping down. Without it the car finds 6 to 10 points more flags but knocks 19 to 26 times a drive (the flags are bought by pushing against things). The map captain adds about 4 flag points and 0.5 knocks.
+* Backing off for 0.4 s after the accelerometer feels a knock kept the flags and cut the knocks; the strict shield cut them on usual days but not on bad days; a relaxed shield and standing still did not help consistently; the escape state machine and its sonar bumper made knocks worse.
+* This fits shielded navigation papers: a strict shield cuts collisions but can freeze or misfire the robot, and a gentle one keeps success. Source: [shielded RL for mobile robot navigation under actuation uncertainty](https://papers.ssrn.com/sol3/papers.cfm?abstract_id=7726778).
+
+The options were picked after seeing round one, so they were re-run on drives nobody had seen (240 usual and 140 bad-day, seeds 11 000 000 and up; `runs/car/wrappers2.txt`):
+
+| | usual: flags | usual: knocks | bad days: flags | bad days: knocks |
+|---|---|---|---|---|
+| room brain alone | 73 % | 1.3 | 41 % | 2.1 |
+| the stack | 78 % (+5.2 ±4.6) | 3.7 | 53 % (+12.1 ±6.1) | 4.8 |
+| **stack + back off after a knock** | 77 % (-1.3 ±3.6) | **2.7 (-1.0 ±0.8)** | 54 % (+0.4 ±3.5) | **2.5 (-2.4 ±1.0)** |
+| stack + relaxed shield (0.3) | 79 % (+0.8 ±3.9) | 3.0 | 51 % (-2.5 ±4.9) | 3.8 |
+| back off + relaxed shield | 76 % (-2.5 ±4.0) | 2.1 (-1.6 ±0.9) | 50 % (-3.2 ±5.0) | 2.4 |
+| back off + middle shield (0.5) | 75 % (-3.1 ±4.4) | 1.8 (-1.9 ±0.9) | 50 % | 2.6 |
+| back off + strict shield (0.7) | 75 % (-2.9 ±4.4) | **1.1 (-2.5 ±0.8)** | 51 % (-2.5 ±5.5) | 2.2 (-2.7 ±1.4) |
+
+* **Backing off after a knock holds up.** It keeps the stack's flags (77 against 78 %, 54 against 53 %) and cuts the knocks by 1.0 (usual) and 2.4 (bad days) a drive, to about the room brain's level (+0.4 ±1.0 on bad days). It is the one change that gives the stack's flags with the room brain's care, and it costs nothing in the simulator.
+* A shield on top of it cuts the knocks further (1.1 a drive, below the room brain) but costs about 3 flag points (inside the intervals, but consistent in sign). Which of the two matters more is a choice for the real car; the shield alone did not help on bad days.
+* It needs the accelerometer to feel the knock (the BMI160 on hand could do it; the simulator's knock detector is assumed ideal). How a real knock reads on the car's sensor has not been measured, so this is a simulator result.
+
 Sources (all read as search results or abstracts, not in full):
 [Henderson et al., Deep RL that Matters](https://arxiv.org/pdf/1709.06560), [Colas et al., How Many Random Seeds?](https://arxiv.org/pdf/1806.08295), [Agarwal et al., statistical precipice](https://arxiv.org/pdf/2108.13264),
 [Goodhart's law in RL (ICLR 2024)](https://proceedings.iclr.cc/paper_files/paper/2024/file/6ad68a54eaa8f9bf6ac698b02ec05048-Paper-Conference.pdf), [defining reward hacking (NeurIPS 2022)](https://proceedings.neurips.cc/paper_files/paper/2022/file/3d719fee332caa23d5038b8a90e81796-Paper-Conference.pdf),
