@@ -411,6 +411,8 @@ export type BrainSnapshot = {
   bias: number[];
   outputCount?: number;
   mutationSigma?: number;
+  /** Membrane leak per tick (default 0.86, about 7 ticks of memory). The input gain scales with 1 - leak so a steady input gives the same steady voltage. */
+  leak?: number;
 };
 
 export class SpikingNetwork {
@@ -430,6 +432,8 @@ export class SpikingNetwork {
   private nextSpikes: number[];
   private readonly readout: number[];
   private mutationSigma = 1;
+  private leak = 0.86;
+  private gain = 0.22;
   private readonly snapshot: NeuronSnapshot;
 
   constructor(seed = Math.random(), inputCount = 17, hiddenCount = 48) {
@@ -457,6 +461,7 @@ export class SpikingNetwork {
     result.outputWeights.set(this.outputWeights);
     result.bias.set(this.bias);
     result.mutationSigma = this.mutationSigma;
+    result.setLeak(this.leak);
     return result;
   }
 
@@ -510,7 +515,7 @@ export class SpikingNetwork {
       const inputBase = neuron * count, recurrentBase = neuron * hidden;
       for (let input = 0; input < count; input += 1) current += weights[inputBase + input] * inputs[input];
       for (let k = 0; k < spiking; k += 1) current += recurrent[recurrentBase + active[k]] * this.spikes[active[k]];
-      const voltage = this.voltage[neuron] * 0.86 + current * 0.22;
+      const voltage = this.voltage[neuron] * this.leak + current * this.gain;
       this.nextSpikes[neuron] = voltage > 0.42 ? 1 : 0;
       this.voltage[neuron] = this.nextSpikes[neuron] === 1 ? 0 : voltage;
     }
@@ -551,8 +556,11 @@ export class SpikingNetwork {
    * A read-only view for inspection tools; the simulation never uses it. */
   potentials(): readonly number[] { return this.voltage; }
 
+  /** Membrane leak (0 to 0.98); the gain follows so that the steady-state voltage for a given input is unchanged. */
+  private setLeak(leak: number): void { this.leak = clamp(leak, 0, 0.98); this.gain = this.leak === 0.86 ? 0.22 : (1 - this.leak) * (0.22 / 0.14); }
+
   toJSON(): BrainSnapshot {
-    return { version: 2, inputCount: this.inputCount, hiddenCount: this.hiddenCount, outputCount: 4, mutationSigma: this.mutationSigma,
+    return { version: 2, ...(this.leak !== 0.86 ? { leak: this.leak } : {}), inputCount: this.inputCount, hiddenCount: this.hiddenCount, outputCount: 4, mutationSigma: this.mutationSigma,
       inputWeights: [...this.inputWeights], recurrentWeights: [...this.recurrentWeights], outputWeights: [...this.outputWeights], bias: [...this.bias] };
   }
 
@@ -577,6 +585,7 @@ export class SpikingNetwork {
     result.outputWeights.set(outputWeights);
     result.bias.set(snapshot.bias);
     result.mutationSigma = clamp(snapshot.mutationSigma ?? 1, 0.5, 2);
+    if (snapshot.leak !== undefined) result.setLeak(snapshot.leak);
     result.reset(); return result;
   }
 }

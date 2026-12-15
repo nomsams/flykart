@@ -26,7 +26,7 @@ const workers = Number(flag("workers") ?? 4), perRound = Number(flag("drives") ?
 // --lambdas=1e-2 forces the readout regularisation (relative to the trace); by default the best of five on held-out moments of the teacher's wheel is used.
 const LAMBDAS = (flag("lambdas") ?? "1e-5,1e-4,1e-3,1e-2,1e-1").split(",").map(Number);
 // --recur=2 doubles the strength of the few connections among the random neurons, --links=12 gives each neuron twelve of them (the default is 0.12 x 6): more of the recent past carried inside the net.
-const RECUR = Number(flag("recur") ?? 1), LINKS = Number(flag("links") ?? 6);
+const RECUR = Number(flag("recur") ?? 1), LINKS = Number(flag("links") ?? 6), LEAK = Number(flag("leak") ?? 0.86);
 // --success=0.2: drives that found no flag count only 0.2 as much when the readout is fitted, drives that found them all count fully (filtered cloning: learn from the good drives; 1 = no weighting, the default).
 const SUCCESS = Number(flag("success") ?? 1);
 const teacherArg = flag("teacher") ?? "room", tag = flag("tag") ?? (teacherArg === "room" ? "room" : "stack");
@@ -71,7 +71,7 @@ function reservoir(N: number, seed: number, samples: number[][]): BrainSnapshot 
     bias[n] = 0.27 + 0.25 * gauss() - dot;
     for (let k = 0; k < Math.min(LINKS, N - 3); k += 1) { const j = 2 + Math.floor(random() * (N - 2)); if (j !== n) recurrentWeights[n * N + j] = 0.12 * RECUR * gauss(); }
   }
-  return { ...template, hiddenCount: N, inputWeights, recurrentWeights, outputWeights: new Array(4 * N).fill(0), bias } as BrainSnapshot;
+  return { ...template, ...(LEAK !== 0.86 ? { leak: LEAK } : {}), hiddenCount: N, inputWeights, recurrentWeights, outputWeights: new Array(4 * N).fill(0), bias } as BrainSnapshot;
 }
 
 // ---------------------------------------------------------------- fitting the readout

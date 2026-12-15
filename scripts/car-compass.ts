@@ -1,7 +1,8 @@
 // Told only "that way", with a compass that can be noisy, wrong and jammed, and a gyro that drifts: how far does a hint of
 // direction get the car, and does a car that keeps its own sense of direction (the gyro) and checks the compass against it do better?
 //
-//   npx vite-node scripts/car-compass.ts [--drives=240] [--workers=4] [--brain=room|<file>] [--quick]
+//   npx vite-node scripts/car-compass.ts [--drives=240] [--workers=4] [--brain=room|<file>] [--quick] [--strong]
+// --strong: the harsh worlds (bias 1 rad, jam 70 %, a nearly backwards compass), results in runs/car/compass-strong.txt.
 //
 // Every line is drive-for-drive against the same car exploring without any hint. Results: runs/car/compass.txt, compass.json.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -15,8 +16,8 @@ import { score } from "./car-score";
 import { Pool } from "./pool";
 
 const args = process.argv.slice(2), flag = (k: string): string | undefined => args.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3);
-const quick = args.includes("--quick"), n = quick ? 6 : Number(flag("drives") ?? 240), workers = Number(flag("workers") ?? 4);
-const brainArg = flag("brain") ?? "room", FILE = quick ? "compass-quick" : brainArg === "room" ? "compass" : `compass-${brainArg.replace(/\W+/g, "-")}`;
+const STRONG = args.includes("--strong"), quick = args.includes("--quick"), n = quick ? 6 : Number(flag("drives") ?? 240), workers = Number(flag("workers") ?? 4);
+const brainArg = flag("brain") ?? "room", FILE = quick ? "compass-quick" : STRONG ? "compass-strong" : brainArg === "room" ? "compass" : `compass-${brainArg.replace(/\W+/g, "-")}`;
 const log = (text: string): void => { console.log(text); appendFileSync(`runs/car/${FILE}.txt`, `${text}\n`); };
 const clock = (): string => new Date().toTimeString().slice(0, 5);
 
@@ -26,7 +27,12 @@ const car: Config = brainArg === "room" ? { ...around, ensemble: "mirror" } : { 
 
 const base = mixed(5_000_000, n).map((s) => ({ ...s, guided: false }) as CaseSpec);
 const NOISY = { noise: 0.08, bias: 0.35, gyroBias: 0.0005, gyroNoise: 0.01 };
-const WORLDS: [string, Omit<CompassOptions, "use">][] = [
+const HARSH = { noise: 0.25, bias: 1.0, gyroBias: 0.002, gyroNoise: 0.03 };
+const WORLDS: [string, Omit<CompassOptions, "use">][] = STRONG ? [
+  ["a harsh compass (about 57 degrees off, noise 0.25 a tick, gyro 0.002 rad a tick of drift)", { ...HARSH, jam: 0 }],
+  ["the same, jammed 70 % of the time", { ...HARSH, jam: 0.7 }],
+  ["a compass that points almost backwards (bias 3 rad), jammed 40 %", { ...HARSH, bias: 3, jam: 0.4 }],
+] : [
   ["a perfect compass", { noise: 0, bias: 0, jam: 0, gyroBias: 0, gyroNoise: 0 }],
   ["a noisy, off-true compass, drifting gyro", { ...NOISY, jam: 0 }],
   ["the same, jammed 40 % of the time", { ...NOISY, jam: 0.4 }],
